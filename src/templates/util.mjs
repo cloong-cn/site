@@ -18,23 +18,13 @@ export function longDate(d) {
   return `${d.getFullYear()} 年 ${d.getMonth() + 1} 月 ${d.getDate()} 日`;
 }
 
-/* a stable pick from a short list, so the same title always gets the same colours */
-export function pick(list, key) {
-  let h = 0;
-  for (const c of String(key)) h = (h * 31 + c.codePointAt(0)) >>> 0;
-  return list[h % list.length];
-}
-/* colours for generated tiles (an article without a picture): Apple's system hues in pairs */
-const HUES = [['#0a84ff', '#5e5ce6'], ['#30d158', '#0a9396'], ['#ff9f0a', '#ff375f'], ['#64d2ff', '#0a84ff'], ['#ff6482', '#ff9f0a'], ['#34c7a4', '#30b0c7']];
-export const tile = (key) => { const [a, b] = pick(HUES, key); return `--t1:${a};--t2:${b}`; };
-
 /* 26000 → "2.6 万字", 6061 → "6061 字" */
 export const wan = (n) => (n >= 10000 ? `${(n / 10000).toFixed(1).replace(/\.0$/, '')} 万字` : `${n} 字`);
 
 export const icon = {
   /* Apple's "›" after a text link */
   chevron: '<svg class="chev" width="7" height="12" viewBox="0 0 7 12" fill="none" aria-hidden="true"><path d="M1.2 1.2 5.8 6l-4.6 4.8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>',
-  arrow: '<svg class="arrow"width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3 8h10M9 4l4 4-4 4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  arrow: '<svg class="arrow" width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3 8h10M9 4l4 4-4 4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   back: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M13 8H3M7 4L3 8l4 4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   external: '<svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M4 2h6v6M10 2 2.5 9.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   search: '<svg width="18" height="18" viewBox="0 0 18 18" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="5.5" stroke="currentColor" stroke-width="1.5"/><path d="m12.5 12.5 3.5 3.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>',
@@ -52,11 +42,13 @@ export function themeToggle() {
 export function topNav(cfg, ctx, { home = false, current = '' } = {}) {
   const PAGES = [['blog', '博客', ctx.href('/blog/')]];
   if (cfg.hasGallery) PAGES.push(['gallery', '图集', ctx.href('/gallery/')]);
-  const SECTIONS = [['work', '作品', home ? '#work' : ctx.href('/#work')], ['about', '关于', home ? '#about' : ctx.href('/#about')]];
-  const link = ([id, label, href], section) => `<a href="${href}"${section ? ` data-top-link="${id}"` : ''}${id === current ? ' aria-current="true"' : ''}>${label}</a>`;
+  const SECTIONS = [];
+  if (cfg.work?.projects?.length) SECTIONS.push(['work', '作品', home ? '#work' : ctx.href('/#work')]);
+  SECTIONS.push(['about', '关于', home ? '#about' : ctx.href('/#about')]);
+  const link = ([id, label, href]) => `<a href="${href}"${home ? ` data-top-link="${id}"` : ''}${id === current ? ' aria-current="true"' : ''}>${label}</a>`;
   return `<header class="topbar"><nav class="nav-pill glass" aria-label="站点导航" data-nav-pill data-refract>
 <a class="nav-brand" href="${home ? '#home' : ctx.href('/')}">${esc(cfg.brand)}</a>
-<span class="nav-links"><span class="nav-thumb" aria-hidden="true"></span>${PAGES.map((p) => link(p, false)).join('')}${SECTIONS.map((p) => link(p, true)).join('')}</span>
+<span class="nav-links"><span class="nav-thumb" aria-hidden="true"></span>${PAGES.concat(SECTIONS).map(link).join('')}</span>
 ${themeToggle()}
 </nav></header>`;
 }
@@ -68,8 +60,7 @@ export function footer(cfg, ctx, extra = '') {
     .join('')}${extra}</nav></footer>`;
 }
 
-/* The ruler navigation: a scale of ticks while collapsed, a glass index when open. Used for the
-   sections of the home page and for the headings of an article. items: { href, title, en?, go?, minor? } */
+/* Album timeline: a scale of ticks while collapsed, a glass index when open. */
 export function rulerNav({ side, kind, label, head, items, progress = false }) {
   const n = items.length;
   /* items: { href, title, en?, go?, level?, num? } — level 1–3 marks an outline entry (title, h2, h3);
@@ -97,6 +88,25 @@ export function picture(img, base, { alt = '', sizes = '100vw', eager = false } 
   const set = (list) => list.map(([u, w]) => `${base}${u} ${w}w`).join(', ');
   const fallback = img.webp.find(([, w]) => w >= 1200) || img.webp[img.webp.length - 1];
   return `<picture><source type="image/avif" srcset="${set(img.avif)}" sizes="${sizes}"><img src="${base}${fallback[0]}" srcset="${set(img.webp)}" sizes="${sizes}" width="${img.w}" height="${img.h}" alt="${esc(alt)}"${eager ? ' fetchpriority="high"' : ' loading="lazy"'} decoding="async"></picture>`;
+}
+
+/* Recent writing on both landing pages. Only use a thumbnail when the article has one. */
+export function postList(posts, ctx) {
+  const year = new Date().getFullYear();
+  const rows = posts.map((p) => {
+    const label = p.date.getFullYear() === year ? `${p.date.getMonth() + 1} 月 ${p.date.getDate()} 日` : longDate(p.date);
+    const date = `<time datetime="${ymd(p.date)}">${label}</time>`;
+    const meta = [date, p.tags.length && esc(p.tags[0]), `${p.minutes} 分钟`].filter(Boolean);
+    const thumb = p.thumb ? picture(p.thumb, ctx.asset(''), { sizes: '90px' }) : '';
+    return `<li><a class="row" href="${ctx.href(`/blog/${p.slug}/`)}">
+<div class="row-text">
+<h3 class="row-title">${esc(p.title)}</h3>
+<p class="row-meta">${p.draft ? '<span class="row-draft">草稿</span>' : ''}${meta.join(' · ')}</p>
+</div>
+${thumb}${icon.external}
+</a></li>`;
+  });
+  return `<ol class="post-list">${rows.join('\n')}</ol>`;
 }
 
 /* the blurred stand-in for a picture while it loads: a few hundred bytes, written into the page (base.css / blog.css) */

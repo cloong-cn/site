@@ -13,12 +13,12 @@ export default {
   // 还没有域名时先空着：页面照常生成，只是这些地方会是相对地址，构建时会提醒你
   url: '',
 
-  // 主页「此刻」第一张卡片：你这边的时间和日出日落，并写出和访客差几个小时。只用时区算，不需要更精确的位置。
-  // timeZone 用 IANA 名称（比如 'Asia/Shanghai'），city 是卡片上显示的名字。不想公开，把 timeZone 改成 '' 这张卡片就不显示
+  // 博客首页的「此刻」显示你这边的时间、日出日落以及和访客的时差。只用时区估算位置。
+  // timeZone 用 IANA 名称（比如 'Asia/Shanghai'），city 是卡片上显示的名字。把 timeZone 留空可隐藏时钟，保留近况。
   here: { timeZone: 'Asia/Taipei', city: '台北' },
   lang: 'zh-CN',
 
-  // 侧边导航默认在屏幕哪一侧：'left' | 'right'。访客也可以在导航面板底部自己切换，会记在他的浏览器里
+  // 图集时间轴默认在屏幕哪一侧：'left' | 'right'。访客也可以在导航面板底部自己切换，会记在他的浏览器里
   navSide: 'left',
 
   // 文章下面的评论区，评论存在你自己服务器的 PostgreSQL 里（服务在 server/，部署方法见 README「评论和后台」）。

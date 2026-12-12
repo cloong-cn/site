@@ -1,133 +1,105 @@
 /* ==========================================================================
    Home — the planet scene, then sections that simply scroll.
-   (The ruler navigation further down serves the articles' outline.)
+   (The ruler navigation further down serves the album timeline.)
    ========================================================================== */
 
-/* The home page keeps to three sizes — the name, body text, small grey labels — and one colour for anything
-   you can act on: Apple's link blue, the same blue the articles use */
-body.home {
-  --fs-body: 17px;
-  --fs-small: 13px;
-  --accent: var(--link);
-  --accent-bg: #0071e3;
-}
-
-/* links within the page glide there, and land clear of the top bar */
-html:has(body.home) { scroll-behavior: smooth; }
-@media (prefers-reduced-motion: reduce) { html:has(body.home) { scroll-behavior: auto; } }
-
-.sec { position: relative; background: var(--bg); scroll-margin-top: var(--topbar); }
-.sec-hero { min-height: 100vh; min-height: 100svh; overflow: hidden; color: var(--text); }
-.sec-inner { padding-top: clamp(72px, 11vh, 120px); padding-bottom: clamp(72px, 11vh, 120px); }
-/* now and the blog read as a pair: half the usual air between them, so the list shows under the cards */
-.sec-now .sec-inner { padding-bottom: clamp(32px, 5vh, 56px); }
-.sec-blog .sec-inner { padding-top: clamp(32px, 5vh, 56px); }
-/* wide screens: the section's name sits in a narrow column on the left, its content takes the rest. The left column
-   is only as wide as a lead line needs (272px, narrower on smaller screens), so the cards, the list and the
-   screenshots get the room */
+.sec { position: relative; scroll-margin-top: var(--topbar); }
+.sec-inner { padding-block: clamp(36px, 5vw, 72px); }
+.sec-head { min-width: 0; }
+.sec-lead { margin-top: 10px; font-size: 15px; line-height: 1.7; color: var(--text-3); text-wrap: balance; }
+.sec-head .text-link { margin-top: 10px; }
 @media (min-width: 900px) {
-  .sec-inner { display: grid; grid-template-columns: clamp(220px, 22vw, 272px) minmax(0, 1fr); column-gap: clamp(40px, 4vw, 56px); align-items: start; }
-  /* the name lines up with the first line of text across the way (rows and rules start 22px down) */
-  .sec-inner > .sec-head { grid-column: 1; grid-row: span 3; margin-bottom: 0; padding-top: 22px; }
-  .sec-about .about-grid { padding-top: 22px; }
-  .sec-inner > :not(.sec-head) { grid-column: 2; }
+  .sec-inner {
+    display: grid; grid-template-columns: minmax(200px, 23%) minmax(0, 1fr);
+    column-gap: clamp(40px, 5vw, 80px); align-items: start;
+  }
   .sec-inner > .site-foot { grid-column: 1 / -1; }
+  .sec-work .sec-inner { padding-top: clamp(40px, 6svh, 64px); }
+  .sec-blog .post-list { margin-top: -20px; }
+}
+@media (max-width: 899px) {
+  .sec-inner { padding-block: 28px; }
+  .sec-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 6px; }
+  .sec-head .text-link { margin: 0; }
+  .sec-work .sec-lead, .sec-blog .sec-lead { display: none; }
+  .sec-about .sec-head { display: block; margin-bottom: 22px; }
 }
 
-/* links and the one button */
-.text-link { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-body); color: var(--accent); }
-.text-link:hover { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: .22em; }
-/* Apple's chevron after a link, nudged along on hover */
-.text-link .chev { margin-left: -2px; transition: transform .3s var(--ease-out); }
-.text-link:hover .chev { transform: translateX(2px); }
-.home .btn { height: 46px; padding: 0 24px; font-size: var(--fs-body); font-weight: 400; letter-spacing: 0; }
-.home .btn-primary { background: var(--accent-bg); color: #fff; }
-.home .btn-primary:hover { opacity: 1; background: #0077ed; }
+/* Hero */
+.sec-hero { overflow: hidden; }
+.hero-body {
+  position: relative; z-index: 2; min-height: 86vh; min-height: 86svh;
+  display: flex; flex-direction: column; justify-content: center;
+  padding-top: var(--topbar); padding-bottom: clamp(100px, 12svh, 144px);
+}
+.hero-scene { position: absolute; inset: 0; background: var(--surface); }
+.hero-canvas { display: block; width: 100%; height: 100%; }
+.hero-role { font-size: clamp(14px, 1.35vw, 18px); font-weight: 500; color: var(--text-2); }
+.hero-name {
+  margin-top: 12px; max-width: 10ch; overflow-wrap: anywhere;
+  font: 600 clamp(68px, 8vw, 120px)/.96 var(--font-display); letter-spacing: -.05em;
+  background: radial-gradient(560px circle at var(--gx, 20%) var(--gy, 20%), var(--text) 0%, color-mix(in srgb, var(--text) 80%, transparent) 70%);
+  -webkit-background-clip: text; background-clip: text; color: transparent; -webkit-text-fill-color: transparent;
+}
+.hero-intro {
+  margin-top: 24px; max-width: 24em; font-size: clamp(16px, 1.45vw, 20px); line-height: 1.75;
+  white-space: pre-line; color: var(--text-2); text-wrap: pretty;
+}
+.hero-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 28px; margin-top: 32px; }
+.hero-actions .btn { font-size: 16px; letter-spacing: 0; }
+.hero-actions .text-link { font-size: 16px; color: var(--text); }
+.hero-actions .arrow { width: 20px; height: 20px; }
+@media (orientation: portrait) {
+  .hero-body { min-height: 72svh; justify-content: flex-start; padding-top: calc(var(--topbar) + 9svh); padding-bottom: 200px; }
+}
+@media (max-width: 720px) and (orientation: portrait), (max-width: 559px) {
+  .hero-body { min-height: 68svh; padding-top: calc(var(--topbar) + 6svh); padding-bottom: 192px; }
+  .hero-name { margin-top: 8px; font-size: clamp(56px, 17.5vw, 78px); }
+  .hero-intro { margin-top: 18px; }
+  .hero-actions { margin-top: 26px; gap: 12px 22px; }
+  .hero-actions .btn { height: 44px; padding-inline: 21px; font-size: 15px; }
+  .hero-actions .text-link { font-size: 15px; }
+}
+@media (max-width: 370px) {
+  .hero-intro { font-size: clamp(14px, 4.4vw, 16px); }
+}
 
 /* the one choreographed motion: the hero's words come in as the light rises, once per visit */
 .js .sec-hero .reveal { opacity: 0; transform: translateY(8px); transition: opacity .6s var(--ease-out), transform .7s var(--ease-out); transition-delay: calc(var(--i, 0) * 60ms + 120ms); }
 .js .sec-hero.is-active .reveal { opacity: 1; transform: none; }
 .js .sec-hero.is-instant .reveal { transition: none; }
 
-/* ---------- section heading ---------- */
-/* small and quiet: the hero's name is the only large type on the page */
-.sec-head { max-width: 760px; margin-bottom: 40px; }
-.sec-title { font: 600 var(--fs-body)/1.5 var(--font-sans); }
-.sec-title:focus { outline: none; }
-.sec-lead { margin-top: 4px; max-width: 22em; font-size: var(--fs-body); line-height: 1.6; color: var(--text-3); text-wrap: pretty; } /* pretty: no lone character on the last line */
-
-/* ==========================================================================
-   Hero
-   ========================================================================== */
-/* the planet, its lit edge and the rising sun or moon are drawn into one canvas by home.js */
-.hero-scene { position: absolute; inset: 0; background: var(--bg); }
-.hero-canvas { display: block; width: 100%; height: 100%; }
-
-.hero-body { position: relative; z-index: 2; min-height: 100vh; min-height: 100svh; display: flex; flex-direction: column; justify-content: center; padding-top: var(--topbar); padding-bottom: clamp(96px, 14vh, 160px); }
-/* portrait: the copy sits in the upper half, the planet and the rising light keep the lower half */
-@media (max-aspect-ratio: 4/5) { .hero-body { justify-content: flex-start; padding-top: calc(var(--topbar) + 7vh); } }
-.hero-role { font-size: var(--fs-body); font-weight: 500; color: var(--text-2); }
-.hero-name {
-  margin-top: 14px; max-width: 9ch;
-  font: 600 clamp(52px, 8vw, 124px)/.96 var(--font-display); letter-spacing: -.04em;
-  /* a quiet sheen that follows the pointer */
-  background: radial-gradient(560px circle at var(--gx, 20%) var(--gy, 20%), var(--text) 0%, color-mix(in srgb, var(--text) 74%, transparent) 70%);
-  -webkit-background-clip: text; background-clip: text; color: transparent; -webkit-text-fill-color: transparent;
-}
-.hero-intro { margin-top: 28px; max-width: 26em; font-size: var(--fs-body); line-height: 1.7; color: var(--text-2); text-wrap: pretty; }
-.hero-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 16px 28px; margin-top: 40px; }
-
-/* the visitor's city, time, temperature and next sunrise or sunset, on a pill of clear glass over the planet */
+/* Local details stay concise. The forecast becomes available once the daily data is in. */
 .hud { display: none; }
-.js .hud { display: block; position: absolute; left: 0; right: 0; bottom: 0; z-index: 2; padding-bottom: clamp(20px, 4vh, 40px); pointer-events: none; }
-.hud-pill { display: inline-flex; gap: 0 1.2em; max-width: 100%; padding: 8px 16px; border-radius: 999px; font-size: var(--fs-small); font-weight: 500; white-space: nowrap; overflow: hidden; }
-.hud-pill .num { font-variant-numeric: tabular-nums; }
+.js .hud {
+  display: block; position: absolute; inset: auto 0 0; z-index: 2; padding-bottom: clamp(22px, 3svh, 36px);
+  pointer-events: none; transition: opacity .18s, visibility .18s;
+}
+/* The weather pill and the floating navigation would otherwise overlap at #work. */
+.top-solid .hud { opacity: 0; visibility: hidden; }
+.hud-pill {
+  position: relative; display: inline-flex; align-items: center; gap: 1em; max-width: 100%;
+  padding: 8px 15px; border-radius: 999px; font-size: var(--fs-small); font-weight: 500; white-space: nowrap;
+}
 .hud-pill > span:empty { display: none; }
-
-/* cards share these: a label on top, the content, a foot pinned to the bottom */
-.w-label { display: flex; justify-content: space-between; gap: 12px; font-size: var(--fs-small); font-weight: 500; color: var(--text-3); }
-.w-label span:empty { display: none; }
-.w-foot { display: flex; justify-content: space-between; gap: 12px; margin-top: auto; padding-top: 12px; font-size: var(--fs-small); color: var(--text-3); }
-.w-foot span:empty { display: none; }
-
-/* ==========================================================================
-   Now — small cards like widgets, each with its own shape and content
-   ========================================================================== */
-.bento { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 16px; }
-.w { --r: var(--r-lg); --pad: 20px; position: relative; display: flex; flex-direction: column; min-height: 188px; overflow: hidden; color: var(--text); }
-.w { grid-column: span var(--span, 2); } /* --span: set by the template, so each row's cards share its six columns */
-/* cards that are links lift a little under the pointer */
-a.w { transition: transform .35s var(--ease-out); }
-a.w:hover { transform: translateY(-2px); }
-.w-big { margin-top: 8px; font: 600 44px/1.05 var(--font-display); letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
-.w-big small { margin-left: 2px; font: 500 var(--fs-body) var(--font-sans); letter-spacing: 0; color: var(--text-2); }
-.w-text { margin-top: 6px; font-size: 15px; line-height: 1.5; color: var(--text-2); }
-.w-title { margin-top: 10px; font-size: var(--fs-body); font-weight: 600; line-height: 1.4; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
-.w-sub { margin-top: 4px; font-size: 15px; line-height: 1.55; color: var(--text-2); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
-
-/* my time: the clock and the date under it, and the sun's real height through the day (home.js draws the curve) */
-.w-date { margin-top: 6px; font-size: 15px; color: var(--text-2); white-space: nowrap; }
-.w-date:empty { display: none; }
-.w-arc { display: block; width: 100%; height: auto; margin-top: auto; padding-top: 14px; overflow: visible; }
-.w-time .w-foot { margin-top: 0; padding-top: 6px; }
-.w-arc-track { fill: none; stroke: var(--line-strong); stroke-width: 1.5; stroke-dasharray: 2 4; stroke-linecap: round; }
-.w-arc-done { fill: none; stroke: #ff9f0a; stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; }
-.w-arc-ground { stroke: var(--line); stroke-width: 1; }
-.w-arc-sun { fill: #ff9f0a; filter: drop-shadow(0 0 6px rgba(255, 159, 10, .65)); }
-.w-time.is-night .w-arc-sun { fill: var(--text-3); filter: none; } /* the sun under the horizon, where it really is */
+.hud-pill [data-hud-city] { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.hud-pill.has-week::after { content: '›'; }
+.hud-pill .w-hit { pointer-events: auto; }
+.hud-pill .w-hit:focus-visible { outline-color: var(--text); }
+@media (max-width: 480px) {
+  .hud-pill { font-size: 12px; gap: .8em; padding: 8px 13px; }
+}
 
 /* the visitor's weather, on a painted sky like a phone's weather app: a gradient here for the kind of weather and the
    time of day, and over it, in a canvas (sky.js), the sun or moon, stars, clouds, fog, rain, snow, wind and lightning */
 .w-weather { isolation: isolate; color: #fff; text-shadow: 0 1px 3px rgba(0, 0, 0, .22); }
-.w-weather .w-label, .w-weather .w-foot { color: rgba(255, 255, 255, .8); }
-.w-weather .w-text { color: rgba(255, 255, 255, .92); }
-.w-weather .w-big { font-size: 52px; font-weight: 500; }
 .w-sky { position: absolute; inset: 0; z-index: -1; overflow: hidden; border-radius: inherit; background: var(--sky, linear-gradient(165deg, #5d7fa6, #8eabc9)); transition: filter .6s; }
 .w-sky-fx { position: absolute; inset: 0; display: block; width: 100%; height: 100%; }
-/* a soft shade behind the words (top left and along the foot), so white text holds on snow, fog and passing clouds */
+/* a soft shade behind the words, so white text holds on snow, fog and passing clouds */
 .w-sky::after {
   content: ''; position: absolute; inset: 0; pointer-events: none;
-  background: radial-gradient(90% 75% at 0% 0%, rgba(10, 20, 40, .26), transparent 70%), linear-gradient(transparent 70%, rgba(10, 20, 40, .16));
+  background: linear-gradient(90deg, rgba(10, 24, 52, .24), transparent 76%),
+              linear-gradient(rgba(10, 24, 52, .32), transparent 36%, rgba(10, 24, 52, .5));
 }
 
 .w-weather[data-sky="clear-day"]    { --sky: linear-gradient(165deg, #2b7de9 0%, #4fa3f3 55%, #8acbff 100%); }
@@ -150,23 +122,20 @@ a.w:hover { transform: translateY(-2px); }
 .w-weather[data-night]:not([data-sky^="clear"]):not([data-sky^="cloudy"]) .w-sky { filter: brightness(.7); }
 [data-theme="dark"] .w-weather .w-sky { filter: brightness(.86); }
 [data-theme="dark"] .w-weather[data-night]:not([data-sky^="clear"]):not([data-sky^="cloudy"]) .w-sky { filter: brightness(.62); }
-/* the whole weather card is the button that opens the week, once the week is in */
+/* With forecast data, the entire pill opens the week. */
 .w-hit { position: absolute; inset: 0; z-index: 1; width: 100%; padding: 0; border: 0; border-radius: inherit; background: transparent; cursor: pointer; }
 .w-hit:focus-visible { outline: 2px solid #fff; outline-offset: -4px; }
-.w-weather.has-week { transition: transform .35s var(--ease-out); }
-.w-weather.has-week:hover { transform: translateY(-2px); }
-.w-weather.has-week [data-w-city]::after { content: ' ›'; }
 
-/* the week, on the same sky as the card */
 /* the sky hangs on the dialog itself, the words scroll over it if the screen is short */
 .w-week { width: min(460px, calc(100vw - 32px)); max-width: none; max-height: calc(100dvh - 32px); margin: auto; padding: 0; border: 0; border-radius: 28px; background: transparent; overflow: hidden; box-shadow: 0 24px 60px rgba(0, 0, 0, .35); }
 .w-week::backdrop { background: rgba(0, 0, 0, .38); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); }
 .w-week-in { max-height: calc(100dvh - 32px); overflow: auto; padding: 22px 22px 16px; }
 .w-week-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
 .w-week-title { font-size: var(--fs-small); font-weight: 500; color: rgba(255, 255, 255, .8); }
-.w-week-title [data-w-city]::after { content: none; }
 .w-week-now { display: flex; align-items: baseline; gap: 12px; margin-top: 4px; font-size: 15px; color: rgba(255, 255, 255, .9); white-space: pre; }
 .w-week-now .num { font: 500 44px/1.05 var(--font-display); letter-spacing: -.02em; color: #fff; }
+.w-week-details { font-size: 13px; margin-top: 8px; }
+.w-week-details:empty { display: none; }
 .w-week-close { flex: none; display: grid; place-items: center; width: 32px; height: 32px; border: 0; border-radius: 50%; background: rgba(255, 255, 255, .2); color: #fff; cursor: pointer; transition: background-color .2s; }
 .w-week-close:hover { background: rgba(255, 255, 255, .32); }
 .w-week-close:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
@@ -200,82 +169,51 @@ html:has(.w-week[open]) { overflow: hidden; } /* the page stays put behind it */
 @keyframes w-fade { from { opacity: 0; } }
 
 
-/* ==========================================================================
-   Blog — a grouped list: picture, title and summary, date
-   ========================================================================== */
-.group { --r: var(--r-lg); --pad: 8px; }
-.group li { position: relative; }
-.group li + li::before { content: ""; position: absolute; top: 0; left: calc(12px + 56px + 16px); right: 12px; height: 1px; background: var(--line); }
-.row { display: grid; grid-template-columns: 56px minmax(0, 1fr) auto; align-items: center; gap: 16px; padding: 12px; border-radius: calc(var(--r) - var(--pad)); transition: background-color .2s, transform .3s var(--ease-spring); }
-.row:hover { background: color-mix(in srgb, var(--text) 5%, transparent); }
-.row-thumb { position: relative; display: grid; place-items: center; width: 56px; height: 56px; overflow: hidden; border-radius: var(--r-sm); background: var(--surface); }
-.row-thumb::after { content: ""; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 1px var(--media-edge); }
-.row-thumb picture, .row-thumb img { width: 100%; height: 100%; object-fit: cover; }
-.row-thumb.is-glyph { background: linear-gradient(135deg, var(--t1), var(--t2)); color: #fff; font: 600 22px/1 var(--font-display); }
-.row-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.row-title { font-size: var(--fs-body); font-weight: 600; line-height: 1.45; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; transition: color .2s; }
-.row:hover .row-title { color: var(--accent); }
-.row-sub { font-size: 15px; line-height: 1.5; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.row-date { align-self: start; padding-top: 3px; font-size: var(--fs-small); color: var(--text-3); }
-.post-empty { padding: 22px 0; font-size: var(--fs-body); color: var(--text-3); }
+/* Recent posts use the same rows as the blog landing page. */
+.post-empty { color: var(--text-3); }
 
-/* under the section's name, how much there is to read: the count and the words, and a bar for each of the last few
-   articles, as tall as it is long. One line above the list on a narrow screen; stacked in the left column on a wide one */
-.written { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; margin-top: 16px; }
-.written-sum { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 .35em; font-size: 15px; color: var(--text-2); }
-.written-sum b { font: 600 28px/1.1 var(--font-display); letter-spacing: -.02em; color: var(--text); }
-.written-sum span { margin-left: .5em; }
-.written-recent span { display: none; font-size: var(--fs-small); color: var(--text-3); }
-.bars { display: flex; align-items: flex-end; gap: 5px; height: 28px; }
-.bars li { flex: none; width: 8px; height: var(--h); min-height: 4px; border-radius: 4px; background: color-mix(in srgb, var(--text) 18%, transparent); }
-.bars li:last-child { background: var(--text); }
-@media (min-width: 900px) {
-  .written { display: block; margin-top: 28px; }
-  .written-sum span { flex-basis: 100%; margin: 4px 0 0; }
-  .written-recent { margin-top: 20px; }
-  .written-recent span { display: block; margin-top: 8px; }
-  .bars { height: 44px; }
+/* Projects are complete without JS. The compact view keeps the first two in the configured order. */
+.work-toggle { border: 0; background: none; padding: 0; cursor: pointer; }
+.work-toggle[aria-expanded="true"] .arrow { transform: rotate(-90deg); }
+.work-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 36px 28px; }
+.work-grid.is-compact .tile:nth-child(n+3), .work-grid.is-compact .tile-media { display: none; }
+html:not(.js) .tile-media:has(.live-canvas) { display: none; }
+.tile { min-width: 0; position: relative; overflow-wrap: anywhere; }
+.tile-media {
+  position: relative; aspect-ratio: 16 / 10; overflow: hidden; margin-bottom: 18px;
+  border-radius: var(--r-md); background: var(--surface); box-shadow: 0 0 0 1px var(--line);
 }
-.more-link { margin-top: 28px; }
-
-/* ==========================================================================
-   Work — a bento: one big tile, then halves and full widths. Screenshots sit inset in their cards with
-   concentric corners; the name floats on glass over the picture
-   ========================================================================== */
-.work-bento { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
-.tile { --r: var(--r-lg); --pad: 8px; position: relative; display: flex; flex-direction: column; }
-.tile.is-feature, .tile.is-wide { grid-column: 1 / -1; }
-.tile-media { position: relative; aspect-ratio: 16 / 10; overflow: hidden; background: var(--surface); }
-.tile-media::after { content: ""; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 1px var(--media-edge); pointer-events: none; }
 .tile-media picture, .tile-media img, .tile-media canvas { display: block; width: 100%; height: 100%; object-fit: cover; object-position: top left; }
 .tile-media picture { position: relative; z-index: 1; }
-.tile-name { position: absolute; left: 12px; bottom: 12px; z-index: 1; } /* looks: base.css, glass on a picture */
-.tile-body { display: flex; flex-direction: column; flex: 1; padding: 14px 12px 10px; }
-.tile .project-desc { margin-top: 0; font-size: 15px; }
-.tile.is-text .tile-body { padding: 16px; }
-.tile.is-text .project-desc { margin-top: 6px; }
-/* the big one: the scene (or picture) fills it and the words sit on glass over its lower left */
-.tile.is-feature .tile-media { aspect-ratio: 21 / 9; }
-.tile-over { position: absolute; left: calc(var(--pad) + 16px); bottom: calc(var(--pad) + 16px); z-index: 1; max-width: min(380px, calc(100% - 2 * var(--pad) - 32px)); padding: 16px 18px; border-radius: max(var(--r-sm), calc(var(--r) - var(--pad) - 16px)); }
-.tile-over .project-desc { margin-top: 4px; font-size: 15px; color: var(--text-2); }
-.tile-over .project-foot { padding-top: 10px; }
-/* full width: words on the left, picture on the right */
-.tile.is-wide:not(.is-text) { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr); gap: 8px; }
-.tile.is-wide .tile-media { order: 2; }
-.tile.is-wide .tile-body { order: 1; justify-content: center; padding: 16px 16px 16px 14px; }
-.project-name { font: 600 var(--fs-body)/1.5 var(--font-sans); }
-.project-desc { margin-top: 6px; font-size: var(--fs-body); line-height: 1.6; color: var(--text-2); }
-.project-foot { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; margin-top: auto; padding-top: 14px; font-size: var(--fs-small); color: var(--text-3); }
-.project-stack { display: flex; flex-wrap: wrap; gap: 4px 14px; }
-.project-links { display: flex; gap: 18px; color: var(--accent); }
-.project-links a { display: inline-flex; align-items: center; gap: 4px; }
+.tile-media img { transition: transform .35s var(--ease-out); }
+.tile:has(.project-name a:hover) img { transform: scale(1.025); }
+.project-name { font: 600 clamp(18px, 1.55vw, 22px)/1.4 var(--font-display); letter-spacing: -.02em; }
+.project-name a { display: flex; gap: 12px; justify-content: space-between; align-items: center; transition: color .22s; }
+.project-name a::after { content: ''; position: absolute; inset: 0; z-index: 2; }
+.project-desc { margin-top: 8px; font-size: 15px; line-height: 1.7; color: var(--text-2); }
+.project-stack { margin-top: 13px; font-size: 13px; color: var(--text-3); }
+.project-links { margin-top: 12px; display: flex; flex-wrap: wrap; gap: 18px; font-size: 14px; color: var(--link); }
+.project-links a { position: relative; z-index: 3; display: inline-flex; align-items: center; gap: 4px; }
 .project-links a:hover { text-decoration: underline; text-underline-offset: .22em; }
+@media (min-width: 721px) {
+  .work-grid.is-compact { column-gap: clamp(28px, 4vw, 64px); }
+  .work-grid.is-compact .tile { padding-bottom: 22px; border-bottom: 1px solid var(--line); }
+}
+@media (max-width: 720px) {
+  .work-grid { grid-template-columns: minmax(0, 1fr); }
+  .work-grid.is-compact { gap: 0; }
+  .is-compact .tile { padding-block: 17px; border-bottom: 1px solid var(--line); }
+  .is-compact .project-stack { display: none; }
+  .is-compact .project-desc { margin-top: 6px; font-size: 14px; line-height: 1.55; color: var(--text-3); }
+  .is-compact .project-name svg { position: absolute; top: 50%; right: 0; translate: 0 -50%; }
+  .is-compact .tile:has(.project-name a) { padding-right: 24px; }
+}
 
 /* ==========================================================================
    About
    ========================================================================== */
 .about-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 48px; max-width: 640px; }
-.statement { font-size: var(--fs-body); line-height: 1.8; }
+.statement { font-size: var(--fs-body); line-height: 1.8; text-wrap: pretty; }
 .facts { border-top: 1px solid var(--line); }
 .facts div { display: grid; grid-template-columns: 6.5em minmax(0, 1fr); align-items: baseline; gap: 16px; padding: 16px 0; border-bottom: 1px solid var(--line); }
 .facts dt { font-size: var(--fs-small); color: var(--text-3); }
@@ -408,29 +346,7 @@ html:has(.w-week[open]) { overflow: hidden; } /* the page stays put behind it */
 /* ==========================================================================
    Responsive
    ========================================================================== */
-/* the right-hand column narrows: the small cards go two to a row */
-@media (max-width: 1180px) {
-  .bento { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .w { grid-column: span 1; }
-  .w:last-child:nth-child(odd) { grid-column: 1 / -1; min-height: 0; } /* an odd card out takes the whole row, as tall as its words */
-}
 @media (max-width: 720px) {
-  .bento { gap: 12px; }
-  .w { --pad: 16px; min-height: 168px; grid-column: span 2; }
-  .w-big { font-size: 38px; }
-  .w-weather .w-big { font-size: 46px; }
-  /* the list: smaller pictures, the date drops out */
-  .row { grid-template-columns: 48px minmax(0, 1fr); gap: 14px; padding: 10px; }
-  .row-thumb { width: 48px; height: 48px; }
-  .row-date { display: none; }
-  .group li + li::before { left: calc(10px + 48px + 14px); right: 10px; }
-  /* the work: one column; the big tile's words go under its picture */
-  .work-bento { grid-template-columns: minmax(0, 1fr); gap: 12px; }
-  .tile.is-feature .tile-media { aspect-ratio: 16 / 10; }
-  .tile-over { position: static; max-width: none; margin-top: 8px; padding: 14px 12px 10px; background: none; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
-  .tile.is-wide:not(.is-text) { display: flex; }
-  .tile.is-wide .tile-media { order: 0; }
-  .tile.is-wide .tile-body { padding: 14px 12px 10px; }
   /* on a phone the article outline shrinks into the 24px margin so it never covers the text */
   .sidenav[data-kind="toc"] .ruler { width: 24px; }
   .sidenav[data-kind="toc"][data-side="left"] .ruler-scale, .sidenav[data-kind="toc"][data-side="left"] .tick { left: 8px; }
@@ -444,7 +360,6 @@ html:has(.w-week[open]) { overflow: hidden; } /* the page stays put behind it */
   .sidenav[data-kind="toc"] .tick.is-active { width: 12px; }
   .sidenav[data-kind="toc"] .panel { width: min(320px, calc(100vw - 32px)); }
   .sidenav[data-kind="toc"] .dial-window { max-height: min(56vh, 460px); }
-  .hud-pill { gap: 0 1em; padding: 7px 14px; }
   .js .sidenav { --step: 26px; }
   .ruler { width: 48px; }
   [data-side="left"] .ruler-scale, [data-side="left"] .tick { left: 18px; }
@@ -453,7 +368,7 @@ html:has(.w-week[open]) { overflow: hidden; } /* the page stays put behind it */
   [data-side="right"] .ruler-pointer { right: 7px; }
 }
 /* short landscape screens (a phone turned sideways, a small laptop window): drop the meta row, scale the name by height */
-@media (max-height: 560px) and (min-aspect-ratio: 4/5) {
+@media (max-height: 560px) and (min-width: 560px) and (orientation: landscape) {
   :root { --topbar: 60px; }
   .hero-body { padding-bottom: 24px; }
   .hud { display: none !important; }

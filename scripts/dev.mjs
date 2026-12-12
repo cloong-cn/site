@@ -7,6 +7,8 @@
 // `npm run dev:admin` answers the admin API itself with sample data instead (scripts/admin-mock.mjs): the admin page
 // works without Java or PostgreSQL, changes stay in memory.
 import http from 'node:http';
+import { gzip } from 'node:zlib';
+import { promisify } from 'node:util';
 import { spawn } from 'node:child_process';
 import { watch, existsSync } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
@@ -15,6 +17,7 @@ import { fileURLToPath } from 'node:url';
 import { createAdminMock } from './admin-mock.mjs';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
+const compress = promisify(gzip);
 const dist = path.join(root, 'dist');
 const PORT = Number(process.env.PORT) || 4321;
 const HOST = process.env.HOST || '127.0.0.1';
@@ -116,7 +119,9 @@ http.createServer(async (req, res) => {
   }
   try {
     const type = TYPES[path.extname(file)] || 'application/octet-stream';
-    const headers = { 'Content-Type': type, 'Cache-Control': 'no-cache', Vary: 'Accept-Encoding' };
+    /* Only fingerprinted files survive a rebuild under the same URL. HTML must always revalidate. */
+    const versioned = pathname.startsWith('/assets/') && /\.[a-f0-9]{10}\.[a-z0-9]+$/.test(pathname);
+    const headers = { 'Content-Type': type, 'Cache-Control': versioned ? 'private, max-age=31536000, immutable' : 'no-cache', Vary: 'Accept-Encoding' };
     let body;
     if (SERVE_ONLY && /\bbr\b/.test(req.headers['accept-encoding'] || '') && existsSync(file + '.br')) {
       body = await readFile(file + '.br'); /* like the production server: send the precompressed file */
@@ -124,6 +129,11 @@ http.createServer(async (req, res) => {
     } else {
       body = await readFile(file);
       if (!SERVE_ONLY && type.startsWith('text/html')) body = Buffer.from(body.toString().replace('</body>', RELOAD + '</body>'));
+      if (!req.headers.range && body.length > 1024 && /^(text\/|application\/(json|javascript)|image\/svg)/.test(type) &&
+          /\bgzip\b/.test(req.headers['accept-encoding'] || '')) {
+        body = await compress(body, { level: 4 });
+        headers['Content-Encoding'] = 'gzip';
+      }
     }
     /* byte ranges: Safari only plays a video when the server can send it in parts */
     const range = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || '');

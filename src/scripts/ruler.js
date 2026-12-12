@@ -83,7 +83,7 @@
       closeT = setTimeout(function () { setOpen(false); }, 280);
     });
     ruler.addEventListener('click', function (e) {
-      if (performance.now() - openedAt < 500) return; /* just opened by hovering */
+      if (isOpen() && performance.now() - openedAt < 500) return; /* just opened by hovering */
       var open = !isOpen();
       setOpen(open);
       if (open && e.detail === 0) setTimeout(function () { items[current].focus({ preventScroll: true }); }, 60);

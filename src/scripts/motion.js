@@ -3,7 +3,7 @@
    - Site.slide: a thumb moves to a new place, drawing out a little on the way.
    - Site.roll: the characters of a number or a time that changed roll into place.
    - Site.stagger: things that have just appeared rise in one after another.
-   And when a link opens an article, the title that was clicked travels to its place on the new page. */
+   Album cover titles travel to the album heading. Articles open without a page transition. */
 (function () {
   'use strict';
   var Site = (window.Site = window.Site || {});
@@ -82,18 +82,17 @@
     });
   };
 
-  /* Leaving for an article: the title clicked is the one to travel (base.css has the rest; on the article itself the
-     stylesheet names the heading, since this script may not have run yet when that page first draws). An article has
-     a title of its own taking that name, so it does not lend another. */
+  /* Only album covers lend their title to the next page. */
+  var covers = document.querySelectorAll('.album-card');
+  if (!covers.length) return;
   var lent = null;
   function giveBack() { if (lent) { lent.style.viewTransitionName = ''; lent = null; } }
   window.addEventListener('pageswap', function (e) {
-    if (!e.viewTransition || !e.activation || !e.activation.entry || document.querySelector('.article-title, .album-title')) return;
-    var to = e.activation.entry.url.split('#')[0], links = document.querySelectorAll('a[href]');
-    for (var i = 0; i < links.length; i++) {
-      if (links[i].href.split('#')[0] !== to) continue;
-      /* the archive's rows, the home page's list and widget, the cards on the blog's front page */
-      var t = links[i].querySelector('.title, .row-title, .w-title, .t, .feature-title, .pcard-title');
+    if (!e.viewTransition || !e.activation || !e.activation.entry) return;
+    var to = e.activation.entry.url.split('#')[0];
+    for (var i = 0; i < covers.length; i++) {
+      if (covers[i].href.split('#')[0] !== to) continue;
+      var t = covers[i].querySelector('.tile-name');
       if (!t) continue;
       var r = t.getBoundingClientRect();
       if (r.bottom < 0 || r.top > innerHeight || !r.width) continue;
@@ -102,7 +101,7 @@
       return;
     }
   });
-  /* back from the article with this page still in memory: the title flies home first */
+  /* back from the album with this page still in memory: the title flies home first */
   window.addEventListener('pagereveal', function (e) {
     if (e.viewTransition) e.viewTransition.finished.then(giveBack, giveBack);
     else giveBack();

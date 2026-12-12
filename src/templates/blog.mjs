@@ -1,4 +1,5 @@
-import { esc, md, ymd, longDate, icon, topNav, footer, rulerNav, picture, placeholder, tile, wan, pick } from './util.mjs';
+import { weekDialog } from './weather.mjs';
+import { esc, md, ymd, longDate, icon, topNav, footer, picture, postList, wan } from './util.mjs';
 
 /* the same floating capsule as the home page (util.mjs) */
 const pageTop = (cfg, ctx, current) => topNav(cfg, ctx, { current });
@@ -21,118 +22,70 @@ function byYear(posts) {
 
 /* ------------------------------------------------------------------ the blog's front page */
 
-/* An article's picture; without one, a cover set in type: the title large on its first tag's colours, over a faint
-   pattern of its own (a grid, dots, arcs or lines), so the articles on one subject look like a series */
-const PATTERNS = ['grid', 'dots', 'arcs', 'lines'];
-function cover(p, ctx, sizes, eager = false) {
-  if (p.thumb) return `${placeholder(p.thumb)}${picture(p.thumb, ctx.asset(''), { sizes, eager })}`;
-  const key = p.tags[0] || p.title;
-  return `<span class="cover-art" style="${tile(key)}" data-pattern="${pick(PATTERNS, key)}" aria-hidden="true">${p.tags[0] ? `<span class="cover-tag">${esc(p.tags[0])}</span>` : ''}<span class="cover-title">${esc(p.title)}</span></span>`;
-}
-
-const meta = (p) => `<time datetime="${ymd(p.date)}">${longDate(p.date)}</time><span>阅读约 ${p.minutes} 分钟</span>`;
-
-/* the big card: the article marked `pinned: true` (the newest such), else the newest */
+/* A pinned article takes precedence over the latest post. Its own artwork takes precedence over the night sky. */
 function feature(p, ctx) {
-  return `<a class="card feature" href="${ctx.href(`${BLOG}${p.slug}/`)}" data-reveal>
-<div class="feature-media inset">${cover(p, ctx, '(max-width: 900px) calc(100vw - 48px), 640px', true)}</div>
-<div class="feature-body">
-<p class="feature-meta"><span class="badge">${p.pinned ? '置顶' : '最新'}</span>${meta(p)}</p>
+  const media = p.thumb
+    ? picture(p.thumb, ctx.asset(''), { sizes: '(max-width: 700px) 100vw, 640px', eager: true })
+    : '<canvas data-live="night" aria-hidden="true"></canvas>';
+  return `<a class="feature" href="${ctx.href(`${BLOG}${p.slug}/`)}">
+<div class="feature-media">${media}</div>
+<p class="feature-meta">${p.draft ? '草稿' : p.pinned ? '置顶文章' : '最新文章'} · ${p.minutes} 分钟<time datetime="${ymd(p.date)}">${longDate(p.date)}</time></p>
 <h2 class="feature-title">${esc(p.title)}</h2>
 ${p.description ? `<p class="feature-desc">${esc(p.description)}</p>` : ''}
-<p class="feature-foot">${p.tags.length ? `<span class="tag-line">${p.tags.map(esc).join(' · ')}</span>` : '<span></span>'}<span class="text-link">阅读全文${icon.chevron}</span></p>
-</div>
+<p class="feature-foot">阅读全文${icon.arrow}</p>
 </a>`;
 }
 
-function postCard(p, ctx, big) {
-  return `<li class="${big ? 'is-big' : ''}" data-reveal><a class="card pcard" href="${ctx.href(`${BLOG}${p.slug}/`)}">
-<div class="pcard-media inset">${cover(p, ctx, big ? '(max-width: 640px) calc(100vw - 48px), (max-width: 900px) 45vw, 560px' : '(max-width: 640px) calc(100vw - 48px), (max-width: 900px) 45vw, 380px')}</div>
-<div class="pcard-body">
-<p class="pcard-meta">${meta(p)}</p>
-<h3 class="pcard-title">${esc(p.title)}</h3>
-${p.description ? `<p class="pcard-desc">${esc(p.description)}</p>` : ''}
-${p.tags.length ? `<p class="tag-line">${p.tags.map(esc).join(' · ')}</p>` : ''}
-</div>
-</a></li>`;
-}
-
-/* the subjects as a cloud: the more articles, the larger and stronger the word */
-function cloud(tags, ctx) {
-  const counts = tags.map((t) => t.count), hi = Math.max(...counts), lo = Math.min(...counts);
-  return tags.map((t) => {
-    const k = hi === lo ? 0.5 : (t.count - lo) / (hi - lo);
-    return `<li><a class="cloud-tag" href="${tagHref(ctx, t.name)}" style="--k:${k.toFixed(2)};${tile(t.name)}"><span class="cloud-dot" aria-hidden="true"></span>${esc(t.name)}<span class="cloud-n num" aria-label="${t.count} 篇">${t.count}</span></a></li>`;
-  }).join('');
-}
-
-/* ------------------------------------------------------------------ the year of writing, one square a day */
-
-const WEEKS = 53;
-const DAY = 864e5;
-const dayKey = (d) => ymd(d);
-function heatmap(posts, ctx, today = new Date()) {
-  const end = new Date(today.getFullYear(), today.getMonth(), today.getDate());
-  /* the grid starts on a Monday, WEEKS weeks back, and ends with this week */
-  const start = new Date(end);
-  start.setDate(end.getDate() - ((end.getDay() + 6) % 7) - (WEEKS - 1) * 7);
-  const byDay = new Map();
-  for (const p of posts) {
-    if (p.date < start || p.date > end) continue;
-    const k = dayKey(p.date);
-    (byDay.get(k) || byDay.set(k, []).get(k)).push(p);
-  }
-  const words = (list) => list.reduce((n, p) => n + (p.words || 0), 0);
-  const most = Math.max(1, ...[...byDay.values()].map(words));
-  const level = (w) => { const r = w / most; return r > 0.66 ? 4 : r > 0.33 ? 3 : r > 0.12 ? 2 : 1; };
-
-  const cells = [], months = [], weeksWith = new Array(WEEKS).fill(false);
-  let lastMonth = -1;
-  for (let w = 0; w < WEEKS; w++) {
-    for (let d = 0; d < 7; d++) {
-      const day = new Date(start.getFullYear(), start.getMonth(), start.getDate() + w * 7 + d);
-      if (d === 0 && day.getMonth() !== lastMonth) {
-        /* a month's name over the first week that starts in it (not over a sliver at the very left) */
-        if (w > 0 || day.getDate() <= 7) months.push(`<span style="grid-column:${w + 1}">${day.getMonth() + 1} 月</span>`);
-        lastMonth = day.getMonth();
-      }
-      if (day > end) { cells.push('<span class="hm-c is-future" aria-hidden="true"></span>'); continue; }
-      const list = byDay.get(dayKey(day));
-      const isToday = +day === +end ? ' is-today' : '';
-      if (!list) { cells.push(`<span class="hm-c${isToday}" style="--w:${w}" aria-hidden="true"></span>`); continue; }
-      weeksWith[w] = true;
-      const n = words(list);
-      const label = `${day.getMonth() + 1} 月 ${day.getDate()} 日 · ${list.length} 篇 · 约 ${wan(n)}：${list.map((p) => p.title).join('、')}`;
-      cells.push(`<a class="hm-c l${level(n)}${isToday}" style="--w:${w}" href="${ctx.href(`${BLOG}${list[0].slug}/`)}" title="${esc(label)}" aria-label="${esc(label)}"></a>`);
-    }
-  }
-  /* the longest run of weeks in a row with something new */
-  let run = 0, best = 0;
-  for (const has of weeksWith) { run = has ? run + 1 : 0; best = Math.max(best, run); }
-  const inYear = posts.filter((p) => p.date >= start && p.date <= end);
-  const total = words(inYear);
-  return `<div class="card heatmap" data-reveal>
-<p class="hm-sum">过去一年写了 <b class="num">${inYear.length}</b> 篇${total ? `，约 <b class="num">${wan(total).replace(/\s*字$/, '')}</b> 字` : ''}${best > 1 ? `；最长连续 <b class="num">${best}</b> 周都有新文章` : ''}</p>
-<div class="hm-scroll" data-hm-scroll>
-<div class="hm" style="--weeks:${WEEKS}">
-<div class="hm-months" aria-hidden="true">${months.join('')}</div>
-<div class="hm-days" aria-hidden="true"><span>一</span><span></span><span>三</span><span></span><span>五</span><span></span><span></span></div>
-<div class="hm-grid">${cells.join('')}</div>
-</div>
-</div>
-<p class="hm-legend" aria-hidden="true"><span>少</span><span class="hm-c"></span><span class="hm-c l1"></span><span class="hm-c l2"></span><span class="hm-c l3"></span><span class="hm-c l4"></span><span>多</span></p>
-</div>`;
+function topics(tags, ctx) {
+  return tags.map((t) => `<li><a href="${tagHref(ctx, t.name)}">${esc(t.name)}<span class="num" aria-label="${t.count} 篇">${t.count}</span></a></li>`).join('');
 }
 
 const secHead = (id, title, link = '') => `<header class="bh-sec-head"><h2 id="${id}">${title}</h2>${link}</header>`;
 
+/* A personal update can stand on its own if the author has not shared a time zone. */
+function now(cfg, ctx) {
+  const note = cfg.hero?.now?.trim();
+  const zone = cfg.here?.timeZone;
+  const city = cfg.here?.city || zone?.split('/').pop().replace(/_/g, ' ');
+  return `<section class="bh-now" id="now" aria-labelledby="bh-now">
+${secHead('bh-now', '此刻')}
+<div class="now-card">
+${zone ? `<div class="w-time" data-w-time data-tz="${esc(zone)}" data-tz-src="${ctx.asset(ctx.files['tz.json'])}" hidden>
+<p class="now-location"><span>${esc(city)}</span><span data-w-diff></span></p>
+<p class="now-clock num" data-w-clock></p>
+<p class="now-date num" data-w-date></p>
+<div class="now-sun" hidden>
+<svg class="w-arc" viewBox="0 0 300 64" aria-hidden="true"><line class="w-arc-ground" x1="0" y1="32" x2="300" y2="32"/><path class="w-arc-track"/><path class="w-arc-done"/><circle class="w-arc-sun" r="5"/></svg>
+<p class="now-light num"><span data-w-rise></span><span data-w-set></span></p>
+</div>
+</div>` : ''}
+<div class="now-weather w-weather" data-w-weather data-tz-src="${ctx.asset(ctx.files['tz.json'])}" data-sky="none">
+<div class="w-sky" aria-hidden="true"><canvas class="w-sky-fx"></canvas></div>
+<div class="now-forecast" hidden>
+<p><span data-w-label></span><span class="week-hint">7 天预报 ${icon.chevron}</span></p>
+<p><b class="num" data-w-temp></b><span data-w-sky></span><span class="num" data-w-range></span></p>
+</div>
+<div class="weather-status"><span role="status" data-w-status>正在获取天气…</span><button type="button" data-w-retry hidden>重试</button></div>
+<button class="w-hit" type="button" data-w-week-open aria-haspopup="dialog" aria-label="查看 7 天天气预报" hidden></button>
+</div>
+${note ? `<p class="now-note">${esc(note)}</p>` : ''}
+</div>
+</section>`;
+}
+
 export function blogHomePage(cfg, ctx, posts, tags) {
   const lead = cfg.blog?.lead || '';
-  const words = posts.reduce((n, p) => n + (p.words || 0), 0);
   const first = posts.find((p) => p.pinned) || posts[0];
   const recent = posts.filter((p) => p !== first).slice(0, 5);
+  const sidebar = [
+    now(cfg, ctx),
+    tags.length ? `<section class="bh-topics" aria-labelledby="bh-topics">
+${secHead('bh-topics', '主题')}
+<ul class="topics">${topics(tags, ctx)}</ul>
+</section>` : '',
+  ].join('');
   const archiveHref = ctx.href(ARCHIVE);
-  const allLink = `<a class="text-link" href="${archiveHref}">全部 ${posts.length} 篇${icon.chevron}</a>`;
+  const allLink = `<a class="text-link" href="${archiveHref}">全部文章${icon.arrow}</a>`;
   return {
     path: BLOG,
     title: '博客',
@@ -151,41 +104,33 @@ export function blogHomePage(cfg, ctx, posts, tags) {
 <main id="main" class="page-main" data-blog-home data-archive-href="${esc(archiveHref)}">
 <div class="container">
 <header class="bh-head">
-<p class="bh-eyebrow">${esc(cfg.brand || cfg.name)} 的博客</p>
-<h1 class="bh-title">${esc(lead || '博客')}</h1>
-<ul class="bh-stats" aria-label="博客概况">
-<li><b class="num" data-count>${posts.length}</b> 篇文章</li>
-${words ? `<li>约 <b class="num" data-count>${wan(words).replace(/\s*字$/, '')}</b> 字</li>` : ''}
-${tags.length ? `<li><b class="num" data-count>${tags.length}</b> 个主题</li>` : ''}
-${posts[0] ? `<li>最近更新 <b class="num">${ymd(posts[0].date)}</b></li>` : ''}
-</ul>
+<h1 class="bh-title">技术笔记</h1>
+${lead ? `<p class="bh-lead">${esc(lead)}</p>` : ''}
+<a class="text-link bh-rss" href="${ctx.href('/rss.xml')}">RSS 订阅${icon.external}</a>
 <div class="bh-actions">
-<form class="bh-search glass" action="${archiveHref}" method="get" role="search" data-refract>${icon.search}<label class="sr-only" for="bh-q">搜索文章</label><input id="bh-q" name="q" type="search" placeholder="搜索标题、摘要或标签" autocomplete="off" enterkeyhint="search"></form>
-<a class="btn btn-ghost" href="${ctx.href('/rss.xml')}">RSS 订阅</a>
+<form class="bh-search" action="${archiveHref}" method="get" role="search">
+${icon.search}<label class="sr-only" for="bh-q">搜索文章</label>
+<input id="bh-q" name="q" type="search" placeholder="搜索文章" autocomplete="off" enterkeyhint="search">
+</form>
+${tags.length ? `<a class="text-link" href="#bh-topics">按主题浏览${icon.chevron}</a>` : ''}
 </div>
 </header>
 
-${first ? `<section class="bh-feature" aria-label="${first.pinned ? '置顶文章' : '最新文章'}">${feature(first, ctx)}</section>` : '<p class="empty">第一篇文章即将发布。</p>'}
+${first ? feature(first, ctx) : '<p class="empty">第一篇文章即将发布。</p>'}
 
-${recent.length ? `<section class="bh-sec" aria-labelledby="bh-recent">
+${recent.length || sidebar ? `<div class="bh-sec bh-content">
+${recent.length ? `<section class="bh-recent" aria-labelledby="bh-recent">
 ${secHead('bh-recent', '最近更新', allLink)}
-<ol class="post-grid">${recent.map((p, i) => postCard(p, ctx, i < 2)).join('')}</ol>
+${postList(recent, ctx)}
 </section>` : ''}
+${sidebar ? `<aside class="bh-side" aria-label="近况与主题">${sidebar}</aside>` : ''}
+</div>` : ''}
 
-${tags.length ? `<section class="bh-sec" aria-labelledby="bh-topics">
-${secHead('bh-topics', '主题')}
-<ul class="cloud" data-reveal>${cloud(tags, ctx)}</ul>
-</section>` : ''}
-
-${posts.length ? `<section class="bh-sec" aria-labelledby="bh-archive">
-${secHead('bh-archive', '写作记录', `<a class="text-link" href="${archiveHref}">按时间看全部文章${icon.chevron}</a>`)}
-${heatmap(posts, ctx)}
-</section>` : ''}
-
-<div class="archive-foot">${footer(cfg, ctx)}</div>
+<div class="archive-foot">${footer(cfg, ctx, '<a href="https://open-meteo.com/" target="_blank" rel="noopener">天气数据 Open-Meteo</a>')}</div>
 </div>
-</main>`,
-    scripts: ['site-blog.js'],
+</main>
+${weekDialog()}`,
+    scripts: ['site-blog-home.js'],
   };
 }
 
@@ -233,17 +178,49 @@ ${groups}
   };
 }
 
-/* the article's outline for the ruler, three levels deep: the title, every h2 (numbered 01, 02 …)
-   and every h3 under it; h4 and below stay out */
+/* One outline for the desktop sidebar and the mobile dialog. */
 function outline(post) {
   const text = (s) => s.replace(/<[^>]+>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&').trim();
-  let h2 = 0;
   const heads = [...post.html.matchAll(/<h([23]) id="([^"]+)">([\s\S]*?)<\/h\1>/g)].map((m) => {
     const level = Number(m[1]);
-    if (level === 2) h2++;
-    return { href: `#${m[2]}`, title: text(m[3]), level, num: level === 2 ? String(h2).padStart(2, '0') : '' };
+    return { href: `#${m[2]}`, title: text(m[3]), level };
   });
-  return heads.length >= 2 ? [{ href: '#article-title', title: post.title, level: 1, num: '' }, ...heads] : [];
+  return heads.length >= 2 ? heads : [];
+}
+
+function orbitNav(items, minutes) {
+  return `<button type="button" class="orbit-toggle" aria-haspopup="dialog" aria-controls="orbit-panel" aria-label="打开文章目录" title="点按打开目录，上下滑动换章">
+<svg class="orbit-grip" width="34" height="160" viewBox="0 0 34 160" fill="none" stroke="currentColor" aria-hidden="true">
+<path d="M35 0 Q-7 80 35 160" opacity=".65"/>
+<path d="M30 0 Q-12 80 30 160" opacity=".18"/>
+<path d="M23 23h5 M15 42h8 M13 61h5 M13 99h5 M15 118h8 M23 137h5" stroke-linecap="round"/>
+<circle cx="14" cy="80" r="8" fill="currentColor" stroke="none" opacity=".14"/>
+<circle cx="14" cy="80" r="3.5" fill="currentColor" stroke="none"/>
+</svg></button>
+<dialog id="orbit-panel" class="orbit-panel" aria-label="文章目录">
+<button type="button" aria-label="关闭目录" class="orbit-close" autofocus>×</button>
+<nav class="orbit-toc" aria-label="文章目录" data-minutes="${minutes}">
+<header class="orbit-meta"><span class="orbit-title">目录</span><b class="num" data-orbit-pct>0%</b><span data-orbit-left></span>
+<button class="orbit-mode" type="button" aria-expanded="false" aria-controls="orbit-chapters">
+<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-linecap="round" aria-hidden="true">
+<path d="M2 2v12 M6 3h8 M6 8h8 M6 13h8"/><path d="M6 1 Q-1 8 6 15 M8 3h6 M6 8h6 M8 13h6"/>
+</svg><span>全部章节</span></button></header>
+<div class="orbit-window" id="orbit-chapters">
+<div class="orbit-track">
+<svg class="orbit-line" viewBox="0 0 86 640" preserveAspectRatio="none" aria-hidden="true">
+<path class="orbit-echo" d="M57 0 Q-53 320 57 640 M64 0 Q-46 320 64 640"/>
+<path class="orbit-ahead" d="M71 0 Q-39 320 71 640"/>
+<path class="orbit-done" d="M71 0 Q-39 320 71 640"/>
+</svg>
+<span class="orbit-dot" aria-hidden="true"></span>
+<ol>${items.map((it, k) => `<li><a data-level="${it.level}" href="${esc(it.href)}" data-outline="${k + 1}" title="${esc(it.title)}">${esc(it.title)}</a></li>`).join('')}</ol>
+</div>
+</div>
+<a class="orbit-top" data-outline="0" href="#article-title">↑　回到顶部</a>
+<span class="orbit-hint">上下拖动换章</span>
+<span class="orbit-count">共 ${items.length} 节</span>
+</nav>
+</dialog>`;
 }
 
 export function postPage(cfg, ctx, post, older, newer) {
@@ -297,7 +274,7 @@ ${comments(cfg, ctx, post)}
 <div class="article-foot">${footer(cfg, ctx)}</div>
 </article>
 </main>
-${toc.length ? rulerNav({ side: cfg.navSide === 'right' ? 'right' : 'left', kind: 'toc', label: '文章目录', head: '目录', progress: true, items: toc }) : ''}`,
+${toc.length ? orbitNav(toc, post.minutes) : ''}`,
     scripts: ['site-blog.js'],
   };
 }

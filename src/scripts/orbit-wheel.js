@@ -1,0 +1,190 @@
+/* A temporary picker shares the outline's links and curve. Keep normal page
+   scrolling and the full, scrollable dialog separate from this gesture. */
+(function () {
+  'use strict';
+
+  var Site = window.Site = window.Site || {};
+  Site.orbitWheel = function (rail, toggle, links, actions) {
+    var view = rail.querySelector('.orbit-window');
+    var reduce = matchMedia('(prefers-reduced-motion: reduce)');
+    var end = links.length - 1;
+    var veil = document.createElement('div');
+    veil.className = 'orbit-veil';
+    var picker = document.createElement('div');
+    picker.className = 'orbit-wheel';
+    picker.setAttribute('aria-hidden', 'true');
+    picker.appendChild(rail.querySelector('.orbit-line').cloneNode(true));
+    picker.appendChild(rail.querySelector('.orbit-dot').cloneNode(true));
+    var labels = links.map(function (link, i) {
+      var label = document.createElement('span');
+      label.className = 'wheel-label';
+      label.textContent = i ? link.textContent : '文章开头';
+      label.hidden = true;
+      picker.appendChild(label);
+      return label;
+    });
+
+    var drag, suppress, frame, idle, dismiss, previous;
+    var height, position, target, selected, changed, settling, compact;
+    var STEP = 46;
+    function active() { return picker.isConnected; }
+    function clamp(n) { return Math.max(0, Math.min(end, n)); }
+
+    /* Project the labels onto the original arc. Compress and fade distant
+       titles as they rotate away, leaving the marker fixed at the centre. */
+    function paint() {
+      var radius = height / 2;
+      var angle = Math.min(.54, STEP / radius);
+      labels.forEach(function (label, i) {
+        var a = (i - position) * angle;
+        var visible = Math.abs(a) < (compact ? 1 : 1.36);
+        if (label.hidden === visible) label.hidden = !visible;
+        if (!visible) return;
+        var y = Math.sin(a), scale = Math.cos(a);
+        var x = 16 + 55 * y * y;
+        label.style.setProperty('--tick', (compact ? 86 - x : x) + 'px');
+        label.style.transform = 'translateY(' + (radius * y) + 'px) scaleY(' + scale + ')';
+        var fade = compact ? Math.min(1, (1 - Math.abs(a)) * 4) : 1;
+        label.style.opacity = i === selected ? 1 : .96 * Math.pow(scale, 1.6) * fade;
+        label.classList.toggle('is-centered', i === selected);
+      });
+    }
+    function select(i) {
+      if (selected === i) return;
+      selected = i;
+      changed = true;
+      actions.preview(i);
+    }
+    function tick(now) {
+      frame = 0;
+      var dt = Math.max(1, Math.min(64, now - previous));
+      previous = now;
+      /* Time-based damping gives the same feel at 60 and 120 Hz. A small
+         dead band stops hand tremor from toggling adjacent sections. */
+      position += (target - position) * (1 - Math.exp(-dt / 54));
+      if (Math.abs(target - position) < .003 || reduce.matches) position = target;
+      if (!settling && Math.abs(position - selected) >= .55) select(clamp(Math.round(position)));
+      if (reduce.matches) position = selected;
+      paint();
+      if (!reduce.matches && position !== target) frame = requestAnimationFrame(tick);
+    }
+    function animate() {
+      if (frame) return;
+      previous = performance.now() - 8;
+      frame = requestAnimationFrame(tick);
+    }
+    function begin() {
+      clearTimeout(dismiss);
+      picker.classList.remove('is-settling');
+      veil.classList.remove('is-settling');
+      if (!active()) {
+        selected = actions.current();
+        position = target = selected;
+        compact = !!toggle.offsetWidth;
+        if (compact) {
+          toggle.classList.add('is-turning');
+          toggle.after(veil, picker);
+        } else {
+          rail.classList.add('is-turning');
+          rail.appendChild(picker);
+        }
+        height = picker.clientHeight;
+        paint();
+      }
+      settling = false;
+    }
+    function turn(value) {
+      var limit = clamp(value), excess = value - limit;
+      target = limit + .32 * Math.tanh(excess);
+      animate();
+    }
+    function commit() {
+      if (changed) actions.commit(selected);
+      changed = false;
+    }
+    function reset() {
+      drag = null;
+      if (!active()) return;
+      clearTimeout(idle);
+      clearTimeout(dismiss);
+      cancelAnimationFrame(frame);
+      frame = 0;
+      commit();
+      picker.remove();
+      veil.remove();
+      toggle.classList.remove('is-turning');
+      rail.classList.remove('is-turning');
+      actions.restore();
+    }
+    function snap() {
+      clearTimeout(idle);
+      settling = true;
+      if (compact) {
+        picker.classList.add('is-settling');
+        veil.classList.add('is-settling');
+      }
+      target = clamp(Math.round(target));
+      select(target);
+      commit();
+      animate();
+      dismiss = setTimeout(reset, reduce.matches ? 100 : 340);
+    }
+
+    function down(e) {
+      if (!e.isPrimary || e.button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+      if (e.currentTarget === view && rail.classList.contains('is-list')) return;
+      e.target.setPointerCapture(e.pointerId);
+      /* A second press during settling can start another drag. Don't let a
+         quick tap follow a link in the temporarily obscured desktop list. */
+      suppress = active() && e.currentTarget === view;
+      if (active()) reset();
+      drag = { id: e.pointerId, start: e.clientY, moving: false };
+    }
+    function move(e) {
+      if (!drag || drag.id !== e.pointerId) return;
+      var dy = drag.start - e.clientY;
+      if (!drag.moving) {
+        if (Math.abs(dy) < 6) return;
+        drag.moving = suppress = true;
+        begin();
+        drag.from = selected;
+      }
+      turn(drag.from + dy / STEP);
+    }
+    function up(e) {
+      if (!drag || drag.id !== e.pointerId) return;
+      if (drag.moving) {
+        if (e.type === 'pointerup') snap();
+        else reset();
+      }
+      drag = null;
+    }
+    function wheel(e) {
+      if (drag || e.ctrlKey || e.metaKey || !e.cancelable || Math.abs(e.deltaX) >= Math.abs(e.deltaY)) return;
+      if (e.currentTarget === view && rail.classList.contains('is-list')) return;
+      e.preventDefault();
+      begin();
+      var units = e.deltaMode === 1 ? 3 : e.deltaMode === 2 ? 1 : 100;
+      turn(target + Math.max(-1, Math.min(1, e.deltaY / units)));
+      clearTimeout(idle);
+      idle = setTimeout(snap, 150);
+    }
+    [toggle, view].forEach(function (zone) {
+      zone.addEventListener('pointerdown', down);
+      zone.addEventListener('pointermove', move);
+      zone.addEventListener('pointerup', up);
+      zone.addEventListener('pointercancel', up);
+      zone.addEventListener('lostpointercapture', up);
+      zone.addEventListener('wheel', wheel, { passive: false });
+      zone.addEventListener('dragstart', function (e) { e.preventDefault(); });
+      zone.addEventListener('click', function (e) {
+        if (!suppress || !e.detail || rail.classList.contains('is-list') && zone === view) return;
+        suppress = false;
+        e.preventDefault();
+        e.stopImmediatePropagation();
+      }, true);
+    });
+    window.addEventListener('blur', reset);
+    return { active: active, reset: reset };
+  };
+})();

@@ -20,7 +20,12 @@ export function layout(cfg, ctx, page) {
      So even a <script> or onerror="…" that got into an article (an imported file, say) does nothing. The admin page
      and the decoy (page.csp) are stricter still; page.connect adds addresses their script may fetch from. Article
      pictures, videos and embeds may come from other https sites; the home page fetches the weather from Open-Meteo. */
-  const hash = `'sha256-${createHash('sha256').update(inline).digest('base64')}'`;
+  /* Let supporting browsers warm an article on intent, without intercepting clicks or fetching the whole index. */
+  const rules = !page.csp && !ctx.preview ? JSON.stringify({ prefetch: [{
+    source: 'document', where: { and: [{ href_matches: '/blog/*/' }, { not: { href_matches: '/blog/archive/*' } }] },
+    eagerness: 'moderate',
+  }] }) : '';
+  const hash = [inline, rules].filter(Boolean).map((s) => `'sha256-${createHash('sha256').update(s).digest('base64')}'`).join(' ');
   const policy = page.csp
     ? `default-src 'self'; script-src 'self' ${hash}; style-src 'self'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'${page.connect ? ' ' + page.connect : ''}; object-src 'none'; base-uri 'none'; form-action 'self'`
     : ctx.dev ? '' : `default-src 'self'; script-src 'self' ${hash}; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; media-src 'self' https:; font-src 'self'; connect-src 'self' https://api.open-meteo.com; frame-src https:; object-src 'none'; base-uri 'none'; form-action 'self'`;
@@ -49,8 +54,10 @@ ${csp}<meta name="viewport" content="width=device-width, initial-scale=1, viewpo
 <link rel="icon" href="${ctx.href('/favicon.svg')}" type="image/svg+xml">
 <link rel="apple-touch-icon" href="${ctx.href('/apple-touch-icon.png')}">
 <link rel="alternate" type="application/rss+xml" title="${esc(cfg.name)}" href="${ctx.href('/rss.xml')}">
-${page.csp ? '' : '<style>@media(prefers-reduced-motion:no-preference){@view-transition{navigation:auto;types:nav}}</style>\n'}<link rel="stylesheet" href="${ctx.asset(ctx.files['site.css'])}">
+${page.csp || page.bodyClass === 'post' ? '' : '<style>@media(prefers-reduced-motion:no-preference){@view-transition{navigation:auto;types:nav}}</style>\n'}<link rel="stylesheet" href="${ctx.asset(ctx.files['site.css'])}">
 ${(page.styles || []).map((s) => `<link rel="stylesheet" href="${ctx.asset(ctx.files[s])}">\n`).join('')}
+${(page.scripts || []).map((s) => `<script src="${ctx.asset(ctx.files[s])}" defer></script>`).join('\n')}
+${rules ? `<script type="speculationrules">${rules}</script>` : ''}
 ${page.head || ''}
 ${page.data ? `<script type="application/ld+json">${JSON.stringify(page.data).replace(/</g, '\\u003c')}</script>` : ''}
 </head>
@@ -58,7 +65,6 @@ ${page.data ? `<script type="application/ld+json">${JSON.stringify(page.data).re
 <a class="skip-link" href="#main">跳到正文</a>
 ${page.body}
 <canvas class="vt-overlay" aria-hidden="true"></canvas>
-${(page.scripts || []).map((s) => `<script src="${ctx.asset(ctx.files[s])}" defer></script>`).join('\n')}
 </body>
 </html>
 `;

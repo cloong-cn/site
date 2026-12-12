@@ -565,8 +565,14 @@ async function buildAssets() {
   const js = async (name) => stripJsComments(await readFile(path.join(root, 'src/scripts', name), 'utf8'));
   const bundle = async (...names) => Buffer.from((await Promise.all(names.map(js))).join(';\n'));
   /* the words these scripts put on screen get into each page's Chinese font too */
-  for (const [name, parts] of [['site-home.js', ['theme.js', 'theme-icon.js', 'motion.js', 'nav.js', 'glass.js', 'scene.js', 'sky.js', 'home.js']], ['site-blog.js', ['theme.js', 'theme-icon.js', 'motion.js', 'nav.js', 'glass.js', 'ruler.js', 'archive.js', 'toc.js', 'media.js', 'comments.js', 'linkcard.js', 'article.js', 'share.js', 'bloghome.js']]]) {
-    const buf = await bundle(...parts);
+  const common = ['theme.js', 'theme-icon.js', 'motion.js', 'nav.js', 'glass.js'];
+  const landing = ['scene.js', 'sky.js', 'daylight.js', 'weather.js'];
+  for (const [name, parts] of [
+    ['site-home.js', [...landing, 'home.js']],
+    ['site-blog-home.js', [...landing, 'bloghome.js', 'now.js']],
+    ['site-blog.js', ['ruler.js', 'archive.js', 'orbit-wheel.js', 'toc.js', 'media.js', 'comments.js', 'linkcard.js', 'article.js', 'share.js']],
+  ]) {
+    const buf = await bundle(...common, ...parts);
     scriptText[name] = buf.toString();
     await emit(name, buf);
   }
@@ -589,7 +595,7 @@ async function buildAssets() {
   await emit('admin-highlight.js', Buffer.from(hlJs));
   await emit('admin.css', Buffer.from(minifyCss(await readFile(path.join(root, 'src/styles/admin.css'), 'utf8'))));
 
-  await emit('tz.json', await readFile(path.join(root, 'src/data/tz.json'))); /* time zone -> city, for the telemetry bar */
+  await emit('tz.json', await readFile(path.join(root, 'src/data/tz.json'))); /* city coordinates for the home and blog clocks */
 
   const pub = path.join(root, 'src/public');
   for (const f of await readdir(pub, { recursive: true, withFileTypes: true })) {
