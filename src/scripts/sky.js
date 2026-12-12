@@ -286,7 +286,7 @@
       if (!w || !h) return false;
       if (force || w !== W || h !== H) {
         W = w; H = h;
-        dpr = Math.min(window.devicePixelRatio || 1, 2);
+        dpr = Site.scene.pixelRatio(w, h);
         canvas.width = Math.round(W * dpr);
         canvas.height = Math.round(H * dpr);
         populate();

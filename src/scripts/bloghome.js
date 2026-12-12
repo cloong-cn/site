@@ -14,9 +14,12 @@
   var scene = canvas && Site.scene.create(canvas);
   if (scene) {
     /* Keep the moon in the right-hand margin of the text, even as the title wraps. */
+    var lastWidth, lastHeight, lastRatio;
     var draw = function () {
       var w = canvas.clientWidth, h = canvas.clientHeight;
-      var dpr = Math.min(window.devicePixelRatio || 1, 2);
+      var dpr = Site.scene.pixelRatio(w, h);
+      if (!w || !h || (w === lastWidth && h === lastHeight && dpr === lastRatio)) return;
+      lastWidth = w; lastHeight = h; lastRatio = dpr;
       canvas.width = Math.round(w * dpr);
       canvas.height = Math.round(h * dpr);
       var radius = w * 1.18;

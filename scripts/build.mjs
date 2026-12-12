@@ -21,7 +21,7 @@ import { galleryPage, albumPage } from '../src/templates/gallery.mjs';
 import { createMedia, ASSETS, ROOT } from './media.mjs';
 import { loadAlbums, preview } from './gallery.mjs';
 import { codeBlock } from './highlight.mjs';
-import { createFonts } from './fonts.mjs';
+import { createFonts, interFaces } from './fonts.mjs';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const args = new Set(process.argv.slice(2));
@@ -541,15 +541,11 @@ function stripJsComments(js) {
 }
 
 async function buildAssets() {
-  for (const f of (await readdir(path.join(root, 'src/fonts'))).filter((f) => f.endsWith('.woff2'))) {
-    await emit(`fonts/${f}`, await readFile(path.join(root, 'src/fonts', f)));
-  }
+  let css = await interFaces(root, emit);
   await put(path.join(OUT, 'assets/fonts/OFL-Inter.txt'), await readFile(path.join(root, 'src/fonts/OFL-Inter.txt')));
   await put(path.join(OUT, 'assets/fonts/OFL-NotoSansSC.txt'), await readFile(path.join(root, 'src/fonts/source/OFL-NotoSansSC.txt')));
 
-  let css = '';
   for (const f of ['base.css', 'home.css', 'blog.css']) css += (await readFile(path.join(root, 'src/styles', f), 'utf8')) + '\n';
-  css = css.replace(/url\(fonts\/([\w.-]+\.woff2)\)/g, (m, name) => `url(${files[`fonts/${name}`]})`);
   await emit('site.css', Buffer.from(minifyCss(css)));
 
   /* KaTeX's stylesheet, for the pages with a formula: only the woff2 fonts (every browser this site supports reads
@@ -568,11 +564,17 @@ async function buildAssets() {
   const common = ['theme.js', 'theme-icon.js', 'motion.js', 'nav.js', 'glass.js'];
   const landing = ['scene.js', 'sky.js', 'daylight.js', 'weather.js'];
   for (const [name, parts] of [
+    ['site-core.js', common],
     ['site-home.js', [...landing, 'home.js']],
     ['site-blog-home.js', [...landing, 'bloghome.js', 'now.js']],
-    ['site-blog.js', ['ruler.js', 'archive.js', 'orbit-wheel.js', 'toc.js', 'media.js', 'comments.js', 'linkcard.js', 'article.js', 'share.js']],
+    ['site-archive.js', ['archive.js']],
+    ['site-album.js', ['ruler.js', 'toc.js']],
+    ['site-blog.js', ['orbit-wheel.js', 'toc.js', 'article.js', 'code.js', 'linkcard.js', 'post-extras.js']],
+    ['site-media.js', ['media.js']],
+    ['site-share.js', ['share.js']],
+    ['site-comments.js', ['comments.js']],
   ]) {
-    const buf = await bundle(...common, ...parts);
+    const buf = await bundle(...parts);
     scriptText[name] = buf.toString();
     await emit(name, buf);
   }
@@ -637,14 +639,15 @@ function renderPage(page) {
   /* article images and videos point at assets/ and the site root through placeholders, resolved per page */
   const html = layout(cfg, ctx, built).replaceAll(ASSETS, ctx.asset('')).replaceAll(ROOT, ctx.root)
     .replace(/\uE000H([^\uE000]*)\uE000/g, (m, p) => ctx.href(p));
-  return { path: page.path, ctx, html, extra: (built.scripts || []).map((s) => scriptText[s] || '').join(''), fonts: !built.csp };
+  const words = (scripts = []) => scripts.map((s) => scriptText[s] || '').join('');
+  return { path: page.path, ctx, html, extra: words(built.scripts), deferred: words(built.lazy), fonts: !built.csp };
 }
 
 async function writePage(r) {
   let html = r.html;
   /* the Chinese font; the admin and decoy pages allow no inline style */
   if (r.fonts) {
-    const faces = await fonts.faces(html, r.extra, r.ctx.asset);
+    const faces = await fonts.faces(r, r.ctx.asset);
     if (faces) html = html.replace('</head>', () => `${faces}\n</head>`);
   }
   const out = r.path.endsWith('/') ? path.join(OUT, r.path, 'index.html') : path.join(OUT, r.path);

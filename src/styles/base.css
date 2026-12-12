@@ -2,31 +2,7 @@
    Base — tokens, type, buttons, top bar, theme switch. Shared by every page.
    ========================================================================== */
 
-@font-face {
-  font-family: "Inter";
-  font-style: normal;
-  font-weight: 400;
-  font-display: swap;
-  src: url(fonts/inter-400.woff2) format("woff2");
-  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02C6, U+02DA, U+02DC, U+2013-2014, U+2018-201E, U+2022, U+2026, U+2039-203A, U+20AC, U+2122, U+2190-2193, U+2197, U+2212;
-}
-@font-face {
-  font-family: "Inter";
-  font-style: normal;
-  font-weight: 500;
-  font-display: swap;
-  src: url(fonts/inter-500.woff2) format("woff2");
-  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02C6, U+02DA, U+02DC, U+2013-2014, U+2018-201E, U+2022, U+2026, U+2039-203A, U+20AC, U+2122, U+2190-2193, U+2197, U+2212;
-}
-@font-face {
-  font-family: "Inter Display";
-  font-style: normal;
-  font-weight: 600;
-  font-display: swap;
-  src: url(fonts/inter-display-600.woff2) format("woff2");
-  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02C6, U+02DA, U+02DC, U+2013-2014, U+2018-201E, U+2022, U+2026, U+2039-203A, U+20AC, U+2122, U+2190-2193, U+2197, U+2212;
-}
-
+/* Inter faces are emitted by scripts/fonts.mjs, alongside the font files. */
 :root {
   /* Latin uses Inter, the closest freely licensed match to Apple's SF Pro (Apple's fonts may not be served on the web);
      Chinese uses Source Han Sans, cut per page to the characters on it (scripts/fonts.mjs), then the system's own */
@@ -410,6 +386,10 @@ html.vt-overlay-on .vt-overlay { display: block; view-transition-name: vt-overla
    names apply only during a navigation, marked "nav", or the capsule would float clear of the pixel wave.
    The page asks for this in its <head> (layout.mjs): a page that had not yet read a stylesheet when it first drew
    would sometimes decline the transition */
+/* Match the source page's opt-in, but show the article immediately. */
+html:active-view-transition-type(instant)::view-transition-group(*),
+html:active-view-transition-type(instant)::view-transition-new(*) { animation: none; }
+html:active-view-transition-type(instant)::view-transition-old(*) { display: none; }
 html:active-view-transition-type(nav) .nav-pill { view-transition-name: nav-pill; }
 html:active-view-transition-type(nav) .album-title { view-transition-name: post-title; }
 html:active-view-transition-type(nav)::view-transition-old(root) { animation-duration: .12s; }

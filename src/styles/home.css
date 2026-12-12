@@ -176,7 +176,7 @@ html:has(.w-week[open]) { overflow: hidden; } /* the page stays put behind it */
 .work-toggle { border: 0; background: none; padding: 0; cursor: pointer; }
 .work-toggle[aria-expanded="true"] .arrow { transform: rotate(-90deg); }
 .work-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 36px 28px; }
-.work-grid.is-compact .tile:nth-child(n+3), .work-grid.is-compact .tile-media { display: none; }
+.js .work-grid.is-compact .tile:nth-child(n+3), .js .work-grid.is-compact .tile-media { display: none; }
 html:not(.js) .tile-media:has(.live-canvas) { display: none; }
 .tile { min-width: 0; position: relative; overflow-wrap: anywhere; }
 .tile-media {
@@ -196,17 +196,17 @@ html:not(.js) .tile-media:has(.live-canvas) { display: none; }
 .project-links a { position: relative; z-index: 3; display: inline-flex; align-items: center; gap: 4px; }
 .project-links a:hover { text-decoration: underline; text-underline-offset: .22em; }
 @media (min-width: 721px) {
-  .work-grid.is-compact { column-gap: clamp(28px, 4vw, 64px); }
-  .work-grid.is-compact .tile { padding-bottom: 22px; border-bottom: 1px solid var(--line); }
+  .js .work-grid.is-compact { column-gap: clamp(28px, 4vw, 64px); }
+  .js .work-grid.is-compact .tile { padding-bottom: 22px; border-bottom: 1px solid var(--line); }
 }
 @media (max-width: 720px) {
   .work-grid { grid-template-columns: minmax(0, 1fr); }
-  .work-grid.is-compact { gap: 0; }
-  .is-compact .tile { padding-block: 17px; border-bottom: 1px solid var(--line); }
-  .is-compact .project-stack { display: none; }
-  .is-compact .project-desc { margin-top: 6px; font-size: 14px; line-height: 1.55; color: var(--text-3); }
-  .is-compact .project-name svg { position: absolute; top: 50%; right: 0; translate: 0 -50%; }
-  .is-compact .tile:has(.project-name a) { padding-right: 24px; }
+  .js .work-grid.is-compact { gap: 0; }
+  .js .is-compact .tile { padding-block: 17px; border-bottom: 1px solid var(--line); }
+  .js .is-compact .project-stack { display: none; }
+  .js .is-compact .project-desc { margin-top: 6px; font-size: 14px; line-height: 1.55; color: var(--text-3); }
+  .js .is-compact .project-name svg { position: absolute; top: 50%; right: 0; translate: 0 -50%; }
+  .js .is-compact .tile:has(.project-name a) { padding-right: 24px; }
 }
 
 /* ==========================================================================

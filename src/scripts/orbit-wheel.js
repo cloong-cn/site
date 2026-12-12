@@ -27,6 +27,7 @@
     var drag, suppress, frame, idle, dismiss, previous;
     var height, position, target, selected, changed, settling, compact;
     var STEP = 46;
+    var first = 0, after = 0;
     function active() { return picker.isConnected; }
     function clamp(n) { return Math.max(0, Math.min(end, n)); }
 
@@ -35,19 +36,26 @@
     function paint() {
       var radius = height / 2;
       var angle = Math.min(.54, STEP / radius);
-      labels.forEach(function (label, i) {
+      var range = (compact ? 1 : 1.36) / angle;
+      var start = Math.max(0, Math.ceil(position - range));
+      var stop = Math.min(labels.length, Math.floor(position + range) + 1);
+      for (var j = first; j < after; j++) {
+        if (j < start || j >= stop) labels[j].hidden = true;
+      }
+      first = start;
+      after = stop;
+      for (var i = start; i < stop; i++) {
+        var label = labels[i];
+        if (label.hidden) label.hidden = false;
         var a = (i - position) * angle;
-        var visible = Math.abs(a) < (compact ? 1 : 1.36);
-        if (label.hidden === visible) label.hidden = !visible;
-        if (!visible) return;
         var y = Math.sin(a), scale = Math.cos(a);
-        var x = 16 + 55 * y * y;
-        label.style.setProperty('--tick', (compact ? 86 - x : x) + 'px');
-        label.style.transform = 'translateY(' + (radius * y) + 'px) scaleY(' + scale + ')';
+        /* Both layouts place the resting tick at the vertex. Moving the
+           whole label keeps its width and line breaks stable while spinning. */
+        label.style.transform = 'translate(' + (55 * y * y) + 'px,' + (radius * y) + 'px) scaleY(' + scale + ')';
         var fade = compact ? Math.min(1, (1 - Math.abs(a)) * 4) : 1;
         label.style.opacity = i === selected ? 1 : .96 * Math.pow(scale, 1.6) * fade;
         label.classList.toggle('is-centered', i === selected);
-      });
+      }
     }
     function select(i) {
       if (selected === i) return;

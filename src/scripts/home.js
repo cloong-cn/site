@@ -29,7 +29,9 @@
   var heroOnScreen = true;
   function syncBar() {
     var y = window.scrollY, barH = bar ? bar.offsetHeight : 56;
+    var wasOnScreen = heroOnScreen;
     heroOnScreen = y < hero.offsetHeight;
+    if (!wasOnScreen && heroOnScreen) kick();
     /* glass a little before the planet has gone, so the pill at its foot never slides under bare words */
     html.classList.toggle('top-solid', y >= hero.offsetHeight - barH - 72);
     /* Keep short sections active when a link places them directly below the bar. */
@@ -54,7 +56,6 @@
   if (workToggle) {
     var projects = document.getElementById('projects');
     workToggle.hidden = false;
-    projects.classList.add('is-compact');
     workToggle.addEventListener('click', function () {
       var compact = projects.classList.toggle('is-compact');
       workToggle.setAttribute('aria-expanded', String(!compact));
@@ -86,7 +87,7 @@
   function layout() {
     var w = hero.clientWidth, h = hero.clientHeight, land = window.innerWidth > window.innerHeight && w >= 560;
     S.w = w; S.h = h;
-    S.dpr = Math.min(window.devicePixelRatio || 1, 2, Math.sqrt(8e6 / (w * h))); /* at most ~8 million pixels to shade */
+    S.dpr = Site.scene.pixelRatio(w, h);
     S.R = land ? 1.3 * w : 1.35 * w;
     S.cx = (land ? 0.86 : 0.88) * w;
     S.lx = (land ? (h < 560 ? 0.8 : 0.66) : 0.64) * w;
@@ -122,6 +123,7 @@
   function step(now) {
     if (loopRaf) cancelAnimationFrame(loopRaf);
     loopRaf = 0;
+    if (!heroOnScreen || document.hidden) return;
     var rest = S.limb - altitude() * S.D, hidden = S.limb + S.lr * 2.6;
     if (parked) S.ly = hidden;
     else if (riseAt >= 0) {
@@ -145,6 +147,7 @@
     if (riseAt >= 0 || meteor) loopRaf = requestAnimationFrame(step);
   }
   function kick() { if (!loopRaf) loopRaf = requestAnimationFrame(step); }
+  document.addEventListener('visibilitychange', function () { if (!document.hidden && heroOnScreen) kick(); });
   function rise() {
     parked = false;
     riseAt = reduce.matches ? -1 : performance.now();
@@ -219,7 +222,7 @@
     var w = liveCanvas.clientWidth, h = liveCanvas.clientHeight;
     if (!w || !h) return;
     LS.w = w; LS.h = h;
-    LS.dpr = Math.min(window.devicePixelRatio || 1, 2);
+    LS.dpr = Site.scene.pixelRatio(w, h);
     LS.R = 1.7 * w;
     LS.cx = 0.66 * w;
     LS.cy = 0.6 * h + LS.R;

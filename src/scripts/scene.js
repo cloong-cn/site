@@ -155,7 +155,15 @@
     };
   }
 
+  /* Keep text at native resolution. Only lower the decorative canvas budget
+     when the browser reports constrained hardware or a data-saving preference. */
+  var limited = (navigator.connection && navigator.connection.saveData) ||
+    navigator.deviceMemory <= 2 || navigator.hardwareConcurrency <= 2;
   Site.scene = {
+    pixelRatio: function (w, h) {
+      return Math.min(window.devicePixelRatio || 1, limited ? 1.5 : 2,
+        Math.sqrt((limited ? 2e6 : 8e6) / Math.max(1, w * h)));
+    },
     create: function (canvas) {
       var draw = webgl(canvas) || plain(canvas);
       return draw ? { draw: draw } : null;

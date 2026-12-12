@@ -24,7 +24,7 @@ ${a.description ? `<span class="album-desc">${esc(a.description)}</span>` : ''}
 <div class="archive-foot">${footer(cfg, ctx)}</div>
 </div>
 </main>`,
-    scripts: ['site-blog.js'],
+    scripts: ['site-core.js'],
   };
 }
 
@@ -73,6 +73,6 @@ ${days}
 </div>
 </main>
 ${toc.length ? rulerNav({ side: cfg.navSide === 'right' ? 'right' : 'left', kind: 'toc', label: '时间轴', head: '时间轴', items: toc }) : ''}`,
-    scripts: ['site-blog.js'],
+    scripts: ['site-core.js', 'site-album.js', 'site-media.js'],
   };
 }

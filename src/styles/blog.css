@@ -377,7 +377,7 @@ html:has(.orbit-panel[open]) { overflow: hidden; }
 .orbit-wheel .orbit-dot { z-index: 2; }
 .wheel-label {
   position: absolute; left: 0; right: 0; top: calc(50% - 14px); line-height: 28px;
-  padding-left: calc(var(--tick) + 18px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  padding-left: 34px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .wheel-label::before {
   content: ''; display: inline-block; width: 8px; height: 1px; margin: 0 14px 0 -22px;
@@ -403,7 +403,7 @@ html:has(.orbit-panel[open]) { overflow: hidden; }
 .post > .orbit-wheel .orbit-line { left: auto; right: 0; }
 .post > .orbit-wheel .orbit-dot { left: calc(100% - 70px); }
 .post > .orbit-wheel .wheel-label {
-  padding-left: 16px; padding-right: calc(var(--tick) + 17px); color: var(--text); transform-origin: right;
+  padding-left: 16px; padding-right: 87px; color: var(--text); transform-origin: right;
 }
 .post > .orbit-wheel .wheel-label::before { display: none; }
 .post > .orbit-wheel .wheel-label::after {

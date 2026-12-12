@@ -74,7 +74,7 @@
     menu.querySelector('[role="menuitem"]').focus();
   }
   if (btn) {
-    btn.addEventListener('click', function () { if (menu) closeMenu(); else openMenu(); });
+    Site.toggleShare = function () { if (menu) closeMenu(); else openMenu(); };
     document.addEventListener('pointerdown', function (e) { if (menu && !menu.contains(e.target) && !btn.contains(e.target)) closeMenu(); });
     document.addEventListener('keydown', function (e) {
       if (!menu) return;
@@ -165,6 +165,7 @@
     }, fine.matches ? 60 : 250);
   }
   document.addEventListener('selectionchange', check);
+  check(); /* selection may have triggered the download */
   window.addEventListener('scroll', function () {
     if (!bar) return;
     var s = selected();

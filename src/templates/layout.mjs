@@ -54,7 +54,7 @@ ${csp}<meta name="viewport" content="width=device-width, initial-scale=1, viewpo
 <link rel="icon" href="${ctx.href('/favicon.svg')}" type="image/svg+xml">
 <link rel="apple-touch-icon" href="${ctx.href('/apple-touch-icon.png')}">
 <link rel="alternate" type="application/rss+xml" title="${esc(cfg.name)}" href="${ctx.href('/rss.xml')}">
-${page.csp || page.bodyClass === 'post' ? '' : '<style>@media(prefers-reduced-motion:no-preference){@view-transition{navigation:auto;types:nav}}</style>\n'}<link rel="stylesheet" href="${ctx.asset(ctx.files['site.css'])}">
+${page.csp ? '' : `<style>@media(prefers-reduced-motion:no-preference){@view-transition{navigation:auto;types:${page.bodyClass === 'post' ? 'instant' : 'nav'}}}</style>\n`}<link rel="stylesheet" href="${ctx.asset(ctx.files['site.css'])}">
 ${(page.styles || []).map((s) => `<link rel="stylesheet" href="${ctx.asset(ctx.files[s])}">\n`).join('')}
 ${(page.scripts || []).map((s) => `<script src="${ctx.asset(ctx.files[s])}" defer></script>`).join('\n')}
 ${rules ? `<script type="speculationrules">${rules}</script>` : ''}

@@ -253,14 +253,8 @@
         if (waiting) waiting.remove();
       });
   }
-  var foot = root.parentNode.querySelector('.article-foot') || root.parentNode;
-  if (/^#comment/.test(location.hash) || !('IntersectionObserver' in window)) load();
-  else {
-    var io = new IntersectionObserver(function (es) {
-      if (es.some(function (e) { return e.isIntersecting; })) { io.disconnect(); load(); }
-    }, { rootMargin: '900px 0px' });
-    io.observe(foot);
-  }
+  /* post-extras.js fetched this file near the comments or on a direct link. */
+  load();
   window.addEventListener('hashchange', function () { if (/^#comment/.test(location.hash)) { load(); goToHash(); } });
 
   /* ------------------------------------------------------------ writing */

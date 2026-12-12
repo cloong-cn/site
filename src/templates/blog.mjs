@@ -130,7 +130,7 @@ ${sidebar ? `<aside class="bh-side" aria-label="近况与主题">${sidebar}</asi
 </div>
 </main>
 ${weekDialog()}`,
-    scripts: ['site-blog-home.js'],
+    scripts: ['site-core.js', 'site-blog-home.js'],
   };
 }
 
@@ -174,7 +174,7 @@ ${groups}
 <div class="archive-foot">${footer(cfg, ctx)}</div>
 </div>
 </main>`,
-    scripts: ['site-blog.js'],
+    scripts: ['site-core.js', 'site-archive.js'],
   };
 }
 
@@ -225,6 +225,11 @@ function orbitNav(items, minutes) {
 
 export function postPage(cfg, ctx, post, older, newer) {
   const toc = outline(post);
+  const discussion = comments(cfg, ctx, post);
+  const extras = { share: 'site-share.js' };
+  if (post.html.includes('class="media ')) extras.media = 'site-media.js';
+  if (discussion) extras.comments = 'site-comments.js';
+  const resources = Object.entries(extras).map(([key, name]) => `data-${key}-src="${esc(ctx.asset(ctx.files[name]))}"`).join(' ');
   return {
     path: `/blog/${post.slug}/`,
     title: post.title,
@@ -251,7 +256,7 @@ export function postPage(cfg, ctx, post, older, newer) {
     styles: post.math ? ['katex.css'] : [], /* only a page with a formula loads KaTeX's stylesheet and fonts */
     body: `${pageTop(cfg, ctx, 'blog')}
 <main id="main" class="page-main">
-<article class="article" data-share-title="${esc(post.title)}" data-share-desc="${esc(post.description)}" data-share-date="${esc(longDate(post.date))}" data-share-site="${esc(`${cfg.brand || cfg.name} 的博客`)}">
+<article class="article" ${resources} data-share-title="${esc(post.title)}" data-share-desc="${esc(post.description)}" data-share-date="${esc(longDate(post.date))}" data-share-site="${esc(`${cfg.brand || cfg.name} 的博客`)}">
 <a class="back" href="${ctx.href(BLOG)}">${icon.back} 博客</a>
 <div class="article-bar"><p class="article-meta"><time datetime="${ymd(post.date)}">${longDate(post.date)}</time>${post.updated ? `<span>更新于 <time datetime="${ymd(post.updated)}">${longDate(post.updated)}</time></span>` : ''}<span>约 ${wan(post.words || 0)}</span><span>阅读约 ${post.minutes} 分钟</span></p>${shareButton()}</div>
 <h1 class="article-title" id="article-title">${esc(post.title)}</h1>
@@ -270,12 +275,12 @@ ${older || newer ? `<nav class="post-nav" aria-label="其他文章">
 ${older ? `<a class="prev" href="${ctx.href(`/blog/${older.slug}/`)}"><span class="label">上一篇</span><span class="t">${esc(older.title)}</span></a>` : ''}
 ${newer ? `<a class="next" href="${ctx.href(`/blog/${newer.slug}/`)}"><span class="label">下一篇</span><span class="t">${esc(newer.title)}</span></a>` : ''}
 </nav>` : ''}
-${comments(cfg, ctx, post)}
+${discussion}
 <div class="article-foot">${footer(cfg, ctx)}</div>
 </article>
 </main>
 ${toc.length ? orbitNav(toc, post.minutes) : ''}`,
-    scripts: ['site-blog.js'],
+    scripts: ['site-core.js', 'site-blog.js'], lazy: Object.values(extras),
   };
 }
 
@@ -353,7 +358,7 @@ const DEMO = [
   { id: 3, parent: null, name: 'Mia', url: null, content: '代码块的配色好舒服 👍', owner: false, ago: 5 * 3600e3 },
 ];
 
-/* the comment section: an empty frame; site-blog.js fills it from the comment service once the reader gets near it,
+/* the comment section: an empty frame; comments.js fills it from the comment service once the reader gets near it,
    and leaves it hidden when the service cannot be reached */
 function comments(cfg, ctx, post) {
   if (!commentsOn(cfg, post) || (ctx.preview && !ctx.demo)) return '';
@@ -711,7 +716,7 @@ export function redirectPage(cfg, ctx, to, title) {
 <p>这篇文章换了地址：</p>
 <a class="btn btn-primary" href="${ctx.href(to)}">${esc(title)} ${icon.arrow}</a>
 </main>`,
-    scripts: ['site-blog.js'],
+    scripts: ['site-core.js'],
   };
 }
 
@@ -726,6 +731,6 @@ export function notFoundPage(cfg, ctx) {
 <p>这个页面不存在，可能已经被移走了。</p>
 <a class="btn btn-primary" href="${ctx.href('/')}">回到首页 ${icon.arrow}</a>
 </main>`,
-    scripts: ['site-blog.js'],
+    scripts: ['site-core.js'],
   };
 }

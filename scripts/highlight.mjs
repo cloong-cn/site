@@ -154,7 +154,7 @@ export function codeBlock(text, info) {
     return `<span class="${cls.join(' ')}">${l}</span>`;
   }).join('\n');
   const name = lang ? NAMES[lang] || lang : '';
-  /* how wide the longest line is, in columns (Chinese characters take two): media.js offers the wrap button only
+  /* how wide the longest line is, in columns (Chinese characters take two): code.js offers the wrap button only
      when that does not fit the column */
   const cols = Math.max(...text.split('\n').map((l) => [...l].reduce((w, c) => w + (c.codePointAt(0) > 0x2e7f ? 2 : c === '\t' ? 4 : 1), 0)));
   const tools = '<button class="code-wrap" type="button" aria-pressed="false" hidden>换行</button><button class="code-copy" type="button" hidden>复制</button>';

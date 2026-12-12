@@ -31,7 +31,7 @@
     var target = heads[i];
     if (!target) return;
     /* Long native scrolls can take well over a second on a code-heavy post. */
-    var distance = i ? target.getBoundingClientRect().top - 88 : -window.scrollY;
+    var distance = scrubbing ? 0 : (i ? target.getBoundingClientRect().top - 88 : -window.scrollY);
     var behavior = scrubbing || reduce.matches || Math.abs(distance) > window.innerHeight ? 'instant' : 'smooth';
     pinned = i;
     if (ctl) ctl.set(i);
@@ -139,6 +139,11 @@
     showSection(reading, oldY);
     if (animate) {
       var easing = 'cubic-bezier(.22,.85,.28,1.04)';
+      /* Finish all geometry reads before starting any animations. */
+      var offset = oldY - dot.getBoundingClientRect().top;
+      var centers = rows.map(function (row) {
+        return row.hidden ? 0 : row.getBoundingClientRect().top + row.offsetHeight / 2;
+      });
       rows.forEach(function (row, k) {
         if (row.hidden) return;
         var from = before[k], link = row.firstElementChild;
@@ -148,11 +153,11 @@
           return;
         }
         var dx = from.x - parseFloat(row.style.getPropertyValue('--x'));
-        var dy = from.y - (row.getBoundingClientRect().top + row.offsetHeight / 2);
+        var dy = from.y - centers[k];
         link.animate([{ transform: 'translate(' + dx + 'px,' + dy + 'px)' }, { transform: 'none' }],
           { duration: 300, easing: easing });
       });
-      dot.animate([{ translate: '0 ' + (oldY - dot.getBoundingClientRect().top) + 'px' }, { translate: '0 0' }],
+      dot.animate([{ translate: '0 ' + offset + 'px' }, { translate: '0 0' }],
         { duration: 300, easing: easing });
     }
     motionTimer = setTimeout(function () {
@@ -234,7 +239,7 @@
   function update() {
     raf = 0;
     var line = 110, active = 0, pos = 0;
-    for (var i = 1; i < N; i++) {
+    for (var i = 1; pinned < 0 && i < N; i++) {
       if (!heads[i]) continue;
       var top = heads[i].getBoundingClientRect().top;
       if (top > line) {

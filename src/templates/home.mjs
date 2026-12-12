@@ -82,7 +82,7 @@ function work(cfg, ctx) {
   return `<section class="sec sec-work" id="work" aria-labelledby="work-title">
 <div class="container sec-inner">
 ${sectionHead('work', '精选作品', cfg.work.lead, toggle)}
-<div class="work-grid" id="projects">
+<div class="work-grid${toggle ? ' is-compact' : ''}" id="projects">
 ${projects.map((p) => project(p, ctx)).join('\n')}
 </div>
 </div>
@@ -129,6 +129,6 @@ ${blog(cfg, ctx, posts)}
 ${about(cfg, ctx)}
 </main>
 ${weekDialog()}`,
-    scripts: ['site-home.js'],
+    scripts: ['site-core.js', 'site-home.js'],
   };
 }
