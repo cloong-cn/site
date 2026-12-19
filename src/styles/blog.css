@@ -293,7 +293,7 @@ html:has(.orbit-panel[open]) { overflow: hidden; }
 .orbit-mode:hover { background: color-mix(in srgb, var(--link) 9%, transparent); }
 .orbit-mode[aria-expanded="false"] path:last-child, .orbit-mode[aria-expanded="true"] path:first-child,
 .orbit-panel .orbit-mode, .orbit-count, .is-list .orbit-hint { display: none; }
-.orbit-meta b { color: var(--rail-active); font-weight: 600; }
+.orbit-meta b { min-width: 4ch; font-variant-numeric: tabular-nums; color: var(--rail-active); font-weight: 600; }
 .orbit-window {
   max-height: calc(100vh - 192px); overflow-y: auto; overflow-x: hidden; overflow-anchor: none;
   scrollbar-width: thin; scrollbar-color: var(--line) transparent; overscroll-behavior: contain;
@@ -302,6 +302,7 @@ html:has(.orbit-panel[open]) { overflow: hidden; }
 .orbit-window.has-before { --fade-top: 26px; }
 .orbit-window.has-after { --fade-end: 26px; }
 .orbit-track { position: relative; padding-block: 8px; }
+.orbit-track ol { transition-property: none; }
 .orbit-line { position: absolute; top: 0; left: 0; width: 86px; height: 100%; fill: none; pointer-events: none; }
 .orbit-line path { vector-effect: non-scaling-stroke; stroke: var(--rail-line); stroke-linecap: round; }
 .orbit-echo { opacity: .18; stroke-width: .7; }
@@ -329,26 +330,28 @@ html:has(.orbit-panel[open]) { overflow: hidden; }
 .orbit-track a::before { content: ''; position: absolute; top: 50%; left: calc(var(--x) - 4px); width: 9px; height: 1px; background: currentColor; }
 .orbit-track .orbit-sub a { padding-left: calc(var(--x) + 34px); font-size: 13px; }
 .orbit-sub a::before { width: 5px; left: calc(var(--x) - 2px); }
-.orbit-track [aria-current] { color: var(--text); font-weight: 600; }
+.orbit-track [aria-current] { color: var(--text); text-shadow: .35px 0 currentColor; }
 .orbit-top { display: inline-flex; align-items: center; min-height: 40px; margin: 4px 0 0 50px; }
-.orbit-toc a:is(:hover, :focus-visible) { color: var(--rail-active); }
+.orbit-toc a:focus-visible, .orbit-top:hover, .orbit-toc.is-list a:hover { color: var(--rail-active); }
+.orbit-toc:not(.is-list) .orbit-track a:hover::before { background: var(--rail-active); }
 .orbit-hint, .orbit-count { float: right; margin: 14px 8px 0 0; font-size: 12px; }
 .is-list .orbit-count { display: block; }
 .post > .orbit-toc:not(.is-list) .orbit-window {
-  touch-action: pan-x pinch-zoom; cursor: grab; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+  overflow: clip; touch-action: pan-x pinch-zoom; cursor: grab; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
 }
 .post > .orbit-toc .orbit-track a { cursor: pointer; }
-.orbit-toc.is-turning .orbit-window { opacity: 0; }
+.orbit-toc:not(.is-list) .orbit-track { height: 100%; }
+.orbit-toc:not(.is-list, .is-morphing) :is(.orbit-dot, .orbit-done) { transition: none; }
 .orbit-toc.is-turning .orbit-window, .orbit-toc.is-turning .orbit-track a { cursor: grabbing; }
 
 .is-list .orbit-echo { opacity: 0; }
 .is-list .orbit-track::after { left: 13px; }
 .is-list .orbit-top { margin-left: 14px; }
 .is-list .orbit-track a {
-  line-height: 1.5; padding-block: 6px; white-space: normal; overflow-wrap: anywhere;
+  --x: 16px; line-height: 1.5; padding-block: 6px; white-space: normal; overflow-wrap: anywhere;
 }
 .is-list .orbit-sub a { font-weight: 400; }
-.is-list .orbit-track [aria-current] { font-weight: 600; color: var(--rail-active); }
+.is-list .orbit-track [aria-current] { color: var(--rail-active); }
 .orbit-panel .orbit-track a { padding-block: 12px; }
 .orbit-panel .orbit-track .orbit-sub a { padding-block: 12.5px; }
 @media (prefers-reduced-motion: no-preference) {
@@ -365,25 +368,16 @@ html:has(.orbit-panel[open]) { overflow: hidden; }
    remains visible, and the dial never intercepts the release or a page swipe. */
 .orbit-wheel {
   --pos-x: 16px; --pos-y: 50%;
-  position: absolute; inset: 32px 0 44px; pointer-events: none; overflow: hidden;
+  pointer-events: none;
   color: var(--rail-quiet); font-size: 14px; line-height: 1.4;
-}
-.orbit-wheel::before {
-  content: ''; position: absolute; top: 50%; left: 5px; right: 0; height: 38px; transform: translateY(-50%);
-  border-radius: 12px; background: linear-gradient(90deg, color-mix(in srgb, var(--link) 12%, transparent), transparent);
 }
 .orbit-wheel .orbit-line { mask-image: linear-gradient(transparent, black 18% 82%, transparent); }
 .orbit-wheel .orbit-dot, .orbit-wheel .orbit-done { transition: none; }
 .orbit-wheel .orbit-dot { z-index: 2; }
 .wheel-label {
   position: absolute; left: 0; right: 0; top: calc(50% - 14px); line-height: 28px;
-  padding-left: 34px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-.wheel-label::before {
-  content: ''; display: inline-block; width: 8px; height: 1px; margin: 0 14px 0 -22px;
-  background: currentColor; vertical-align: middle;
-}
-.wheel-label.is-centered::before { visibility: hidden; }
 .wheel-label.is-centered { font-weight: 600; color: var(--rail-active); }
 /* On small screens the titles sit inside the rim, away from the thumb.
    A feathered blur keeps the article visible outside the active titles. */
@@ -392,7 +386,6 @@ html:has(.orbit-panel[open]) { overflow: hidden; }
   width: min(380px, 100vw); height: min(254px, 55dvh); transform: translateY(-50%);
   text-align: right; overflow: visible; isolation: isolate;
 }
-.post > .orbit-wheel::before { display: none; }
 .orbit-veil {
   position: fixed; pointer-events: none; z-index: 14; top: 61%; right: 0; transform: translateY(-50%);
   width: min(460px, 114vw); height: min(480px, 94dvh);
@@ -405,7 +398,6 @@ html:has(.orbit-panel[open]) { overflow: hidden; }
 .post > .orbit-wheel .wheel-label {
   padding-left: 16px; padding-right: 87px; color: var(--text); transform-origin: right;
 }
-.post > .orbit-wheel .wheel-label::before { display: none; }
 .post > .orbit-wheel .wheel-label::after {
   content: ''; display: inline-block; width: 8px; height: 1px; margin: 0 -21px 0 13px;
   vertical-align: middle; background: currentColor;

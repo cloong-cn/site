@@ -1,5 +1,5 @@
-/* A temporary picker shares the outline's links and curve. Keep normal page
-   scrolling and the full, scrollable dialog separate from this gesture. */
+/* Desktop gestures move the outline itself. The compact button opens
+   a temporary picker so the article stays visible under the thumb. */
 (function () {
   'use strict';
 
@@ -8,35 +8,40 @@
     var view = rail.querySelector('.orbit-window');
     var reduce = matchMedia('(prefers-reduced-motion: reduce)');
     var end = links.length - 1;
-    var veil = document.createElement('div');
-    veil.className = 'orbit-veil';
-    var picker = document.createElement('div');
-    picker.className = 'orbit-wheel';
-    picker.setAttribute('aria-hidden', 'true');
-    picker.appendChild(rail.querySelector('.orbit-line').cloneNode(true));
-    picker.appendChild(rail.querySelector('.orbit-dot').cloneNode(true));
-    var labels = links.map(function (link, i) {
-      var label = document.createElement('span');
-      label.className = 'wheel-label';
-      label.textContent = i ? link.textContent : '文章开头';
-      label.hidden = true;
-      picker.appendChild(label);
-      return label;
-    });
+    var veil, picker, labels;
+    /* Copy the curve before the mobile dialog straightens its own paths. */
+    var arc = rail.querySelector('.orbit-line').cloneNode(true);
+    function makePicker() {
+      veil = document.createElement('div');
+      veil.className = 'orbit-veil';
+      picker = document.createElement('div');
+      picker.className = 'orbit-wheel';
+      picker.setAttribute('aria-hidden', 'true');
+      picker.appendChild(arc);
+      picker.appendChild(rail.querySelector('.orbit-dot').cloneNode(true));
+      labels = links.map(function (link, i) {
+        var label = document.createElement('span');
+        label.className = 'wheel-label';
+        label.textContent = i ? link.textContent : '文章开头';
+        label.hidden = true;
+        picker.appendChild(label);
+        return label;
+      });
+    }
 
     var drag, suppress, frame, idle, dismiss, previous;
     var height, position, target, selected, changed, settling, compact;
-    var STEP = 46;
-    var first = 0, after = 0;
-    function active() { return picker.isConnected; }
+    var first = 0, after = 0, turning = false;
+    function active() { return turning; }
     function clamp(n) { return Math.max(0, Math.min(end, n)); }
 
     /* Project the labels onto the original arc. Compress and fade distant
        titles as they rotate away, leaving the marker fixed at the centre. */
     function paint() {
+      if (!compact) return actions.paint(position, selected);
       var radius = height / 2;
-      var angle = Math.min(.54, STEP / radius);
-      var range = (compact ? 1 : 1.36) / angle;
+      var angle = Math.min(.54, actions.step / radius);
+      var range = 1 / angle;
       var start = Math.max(0, Math.ceil(position - range));
       var stop = Math.min(labels.length, Math.floor(position + range) + 1);
       for (var j = first; j < after; j++) {
@@ -52,7 +57,7 @@
         /* Both layouts place the resting tick at the vertex. Moving the
            whole label keeps its width and line breaks stable while spinning. */
         label.style.transform = 'translate(' + (55 * y * y) + 'px,' + (radius * y) + 'px) scaleY(' + scale + ')';
-        var fade = compact ? Math.min(1, (1 - Math.abs(a)) * 4) : 1;
+        var fade = Math.min(1, (1 - Math.abs(a)) * 4);
         label.style.opacity = i === selected ? 1 : .96 * Math.pow(scale, 1.6) * fade;
         label.classList.toggle('is-centered', i === selected);
       }
@@ -71,7 +76,11 @@
          dead band stops hand tremor from toggling adjacent sections. */
       position += (target - position) * (1 - Math.exp(-dt / 54));
       if (Math.abs(target - position) < .003 || reduce.matches) position = target;
-      if (!settling && Math.abs(position - selected) >= .55) select(clamp(Math.round(position)));
+      /* When catching up with a page scroll, never preview a chapter behind
+         the reader just because the marker is still on its way. */
+      if (!settling && Math.abs(position - selected) >= .55 && (target - selected) * (position - selected) > 0) {
+        select(clamp(Math.round(position)));
+      }
       if (reduce.matches) position = selected;
       paint();
       if (!reduce.matches && position !== target) frame = requestAnimationFrame(tick);
@@ -83,20 +92,24 @@
     }
     function begin() {
       clearTimeout(dismiss);
-      picker.classList.remove('is-settling');
-      veil.classList.remove('is-settling');
+      if (picker) {
+        picker.classList.remove('is-settling');
+        veil.classList.remove('is-settling');
+      }
       if (!active()) {
+        turning = true;
         selected = actions.current();
         position = target = selected;
         compact = !!toggle.offsetWidth;
         if (compact) {
+          if (!picker) makePicker();
           toggle.classList.add('is-turning');
           toggle.after(veil, picker);
+          height = picker.clientHeight;
         } else {
           rail.classList.add('is-turning');
-          rail.appendChild(picker);
+          position = actions.start();
         }
-        height = picker.clientHeight;
         paint();
       }
       settling = false;
@@ -118,10 +131,14 @@
       cancelAnimationFrame(frame);
       frame = 0;
       commit();
-      picker.remove();
-      veil.remove();
-      toggle.classList.remove('is-turning');
-      rail.classList.remove('is-turning');
+      turning = false;
+      if (compact) {
+        picker.remove();
+        veil.remove();
+        toggle.classList.remove('is-turning');
+      } else {
+        rail.classList.remove('is-turning');
+      }
       actions.restore();
     }
     function snap() {
@@ -142,9 +159,7 @@
       if (!e.isPrimary || e.button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
       if (e.currentTarget === view && rail.classList.contains('is-list')) return;
       e.target.setPointerCapture(e.pointerId);
-      /* A second press during settling can start another drag. Don't let a
-         quick tap follow a link in the temporarily obscured desktop list. */
-      suppress = active() && e.currentTarget === view;
+      suppress = false;
       if (active()) reset();
       drag = { id: e.pointerId, start: e.clientY, moving: false };
     }
@@ -157,7 +172,7 @@
         begin();
         drag.from = selected;
       }
-      turn(drag.from + dy / STEP);
+      turn(drag.from + dy / actions.step);
     }
     function up(e) {
       if (!drag || drag.id !== e.pointerId) return;

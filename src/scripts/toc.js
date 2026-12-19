@@ -13,10 +13,6 @@
   var prose = document.querySelector('.prose');
   var ctl = nav && Site.ruler(nav, { go: scrollToItem, wheel: false, list: true });
   var N = links.length, raf = 0, pinned = -1, unpinTimer;
-  var main = 0, group = links.map(function (link, i) {
-    if (link.dataset.level === '2') main = i;
-    return main;
-  });
 
   function release() {
     if (pinned < 0) return;
@@ -55,8 +51,9 @@
   window.addEventListener('touchstart', release, { passive: true });
 
   var last = -1, lastPct = -1, panel, toggle, wheel, reading = 0;
-  var rows, track, view, pct, left, minutes, step, height, positions;
-  var mode, curve, expanded = false, compact = false, motionTimer, outlineHeight;
+  var rows, track, list, view, pct, left, minutes, height, positions = [8];
+  var step = 46, position = 0, slide, shift, maxShift;
+  var mode, curve, expanded = false, compact = false, motionTimer;
   if (rail) {
     rows = Array.from(rail.querySelectorAll('li'));
     view = rail.querySelector('.orbit-window');
@@ -68,9 +65,24 @@
     toggle = document.querySelector('.orbit-toggle');
     mode = rail.querySelector('.orbit-mode');
     curve = track.querySelector('.orbit-ahead').getAttribute('d');
-    /* Keep the switch stationary even when the two views have different heights. */
-    var primary = rows.filter(function (_, k) { return !group[k + 1] || group[k + 1] === k + 1; }).length;
-    outlineHeight = Math.max(primary * 54, rows.length * 33) + 16;
+    list = track.querySelector('ol');
+    rows.forEach(function (row, k) {
+      row.classList.toggle('orbit-sub', links[k + 1].dataset.level === '3');
+    });
+    view.style.setProperty('--outline-height', Math.min(800, rows.length * step + 16) + 'px');
+    track.style.setProperty('--step', step + 'px');
+    view.addEventListener('focusin', function (e) {
+      if (isList() || !e.target.matches('a:focus-visible')) return;
+      var i = Number(e.target.dataset.outline);
+      var y = center(i) - shift;
+      if (y < step / 2 || y > height - step / 2) {
+        cancelAnimationFrame(slide);
+        drawArc(position, i);
+      }
+    });
+    view.addEventListener('focusout', function (e) {
+      if (!isList() && !view.contains(e.relatedTarget) && !wheel.active()) follow(reading);
+    });
     mode.addEventListener('click', changeMode);
     view.addEventListener('scroll', fades, { passive: true });
     rail.addEventListener('wheel', function (e) {
@@ -83,10 +95,19 @@
       view.scrollTop += e.deltaY * unit;
     }, { passive: false });
     wheel = Site.orbitWheel(rail, toggle, links, {
+      step: step,
       current: function () { return reading; },
+      start: function () { cancelAnimationFrame(slide); return position; },
+      paint: function (index, selected) {
+        mark(selected);
+        drawArc(index);
+      },
       preview: function (i) { scrollToItem(i, true); },
       commit: setAnchor,
-      restore: function () { last = -1; schedule(); }
+      restore: function () {
+        if (!isList()) follow(last);
+        schedule();
+      }
     });
     toggle.addEventListener('click', function () {
       wheel.reset();
@@ -115,22 +136,26 @@
     mode.querySelector('span').textContent = expanded ? '弧形目录' : '全部章节';
   }
   function fades() {
+    if (!isList()) return;
     var max = view.scrollHeight - view.clientHeight;
     view.classList.toggle('has-before', view.scrollTop > 1);
     view.classList.toggle('has-after', view.scrollTop < max - 1);
+  }
+
+  function labelPosition(row) {
+    var rect = row.getBoundingClientRect();
+    return { y: rect.top + rect.height / 2, x: parseFloat(getComputedStyle(row.firstElementChild).paddingLeft) };
   }
 
   /* Measure before and after reflow. The visible headings slide from their old
      screen coordinates even if expanding the list changed its scroll offset. */
   function changeMode() {
     wheel.reset();
+    cancelAnimationFrame(slide);
     var dot = track.querySelector('.orbit-dot');
     var oldY = dot.getBoundingClientRect().top;
     var animate = !reduce.matches && !!track.animate;
-    var before = animate && rows.map(function (row) {
-      if (row.hidden) return null;
-      return { y: row.getBoundingClientRect().top + row.offsetHeight / 2, x: parseFloat(row.style.getPropertyValue('--x')) };
-    });
+    var before = animate && rows.map(labelPosition);
     clearTimeout(motionTimer);
     rail.classList.add('is-morphing');
     expanded = !expanded;
@@ -141,19 +166,11 @@
       var easing = 'cubic-bezier(.22,.85,.28,1.04)';
       /* Finish all geometry reads before starting any animations. */
       var offset = oldY - dot.getBoundingClientRect().top;
-      var centers = rows.map(function (row) {
-        return row.hidden ? 0 : row.getBoundingClientRect().top + row.offsetHeight / 2;
-      });
+      var after = rows.map(labelPosition);
       rows.forEach(function (row, k) {
-        if (row.hidden) return;
-        var from = before[k], link = row.firstElementChild;
-        if (!from) {
-          link.animate([{ opacity: 0, transform: 'translateY(-8px)' }, { opacity: 1, transform: 'none' }],
-            { duration: 190, delay: 50 + Math.min(k, 12) * 5, easing: easing, fill: 'backwards' });
-          return;
-        }
-        var dx = from.x - parseFloat(row.style.getPropertyValue('--x'));
-        var dy = from.y - centers[k];
+        var link = row.firstElementChild;
+        var dx = before[k].x - after[k].x;
+        var dy = before[k].y - after[k].y;
         link.animate([{ transform: 'translate(' + dx + 'px,' + dy + 'px)' }, { transform: 'none' }],
           { duration: 300, easing: easing });
       });
@@ -166,29 +183,38 @@
     }, animate ? 310 : 0);
   }
 
-  function xAt(y) { return isList() ? 16 : 16 + 55 * Math.pow(2 * y / height - 1, 2); }
-  function layoutRail(active) {
-    var visible = [];
-    rows.forEach(function (row, k) {
-      var i = k + 1, sub = group[i] !== i && group[i] !== 0;
-      row.hidden = !isList() && sub && group[i] !== group[active];
-      row.classList.toggle('orbit-sub', sub);
-      if (!row.hidden) visible.push(i);
-    });
-    /* Avoid a large empty space around short outlines. */
-    var limit = visible.length * (isList() ? 43 : 76) + 16;
-    view.style.setProperty('--outline-height', Math.min(outlineHeight, limit) + 'px');
-    step = Math.max(34, Math.min(70, Math.floor((view.clientHeight - 16) / visible.length)));
-    height = visible.length * step + 16;
-    track.style.setProperty('--step', step + 'px');
-    positions = [8];
-    visible.forEach(function (i, slot) {
-      var y = 8 + (slot + 0.5) * step;
-      rows[i - 1].style.setProperty('--x', xAt(y) + 'px');
-      positions[i] = y;
-    });
-    /* Straight lists can wrap long titles. Measure only after all writes. */
-    if (isList()) measureList();
+  /* Move a single set of headings along a fixed curve. Only the visible
+     ticks need new horizontal coordinates when the window moves. */
+  function center(index) { return 8 + (index < 1 ? index / 2 : index - .5) * step; }
+  function xAt(y) { return 16 + 55 * Math.pow(2 * y / height - 1, 2); }
+  function drawArc(index, focus) {
+    position = Math.max(0, Math.min(N - 1, index));
+    var offset = Math.max(0, Math.min(maxShift, center(focus || position) - height / 2));
+    if (offset !== shift) {
+      shift = offset;
+      list.style.transform = 'translateY(' + -shift + 'px)';
+      var start = Math.max(0, Math.floor((shift - 8) / step));
+      var end = Math.min(rows.length, Math.ceil((shift + height) / step));
+      for (var k = start; k < end; k++) {
+        rows[k].style.setProperty('--x', xAt(center(k + 1) - shift) + 'px');
+      }
+      view.classList.toggle('has-before', shift > 1);
+      view.classList.toggle('has-after', shift < maxShift - 1);
+    }
+    var y = center(position) - shift;
+    track.style.setProperty('--pos-x', xAt(y) + 'px');
+    track.style.setProperty('--pos-y', y + 'px');
+  }
+  function follow(active) {
+    cancelAnimationFrame(slide);
+    var from = position, start = performance.now();
+    if (reduce.matches || from === active) return drawArc(active);
+    function move(now) {
+      var t = Math.max(0, Math.min(1, (now - start) / 240));
+      drawArc(from + (active - from) * (1 - Math.pow(1 - t, 3)));
+      if (t < 1) slide = requestAnimationFrame(move);
+    }
+    slide = requestAnimationFrame(move);
   }
   function measureList() {
     rows.forEach(function (row, k) {
@@ -196,25 +222,40 @@
       positions[k + 1] = a.offsetTop + a.offsetHeight / 2;
     });
   }
-  function showSection(active, oldY) {
-    if (!rail || active === last || wheel.active() || (compact && !panel.open)) return;
+  function mark(active) {
+    if (last === active) return;
     var prev = rail.querySelector('[aria-current]');
     if (prev) prev.removeAttribute('aria-current');
     if (active) links[active].setAttribute('aria-current', 'location');
-    if (last < 0 || (!isList() && group[active] !== group[last])) layoutRail(active);
-    var y = positions[active];
-    track.style.setProperty('--pos-x', xAt(y) + 'px');
-    track.style.setProperty('--pos-y', y + 'px');
+    last = active;
+  }
+  function showSection(active, oldY) {
+    if (!rail || active === last || wheel.active() || (compact && !panel.open)) return;
+    var layout = last < 0;
+    mark(active);
     rail.setAttribute('data-ready', '');
+    if (!isList()) {
+      if (!layout) return follow(active);
+      height = view.clientHeight;
+      maxShift = Math.max(0, rows.length * step + 16 - height);
+      shift = null;
+      drawArc(active);
+      return;
+    }
+    if (layout) {
+      list.style.transform = '';
+      measureList();
+    }
+    var y = positions[active];
+    track.style.setProperty('--pos-x', '16px');
+    track.style.setProperty('--pos-y', y + 'px');
     var rect = view.getBoundingClientRect();
     var marker = track.getBoundingClientRect().top + y;
-    var margin = isList() ? 32 : step / 2;
-    if (oldY != null || marker < rect.top + margin || marker > rect.bottom - margin) {
+    if (oldY != null || marker < rect.top + 32 || marker > rect.bottom - 32) {
       var anchor = oldY == null ? rect.top + rect.height / 2 : oldY + 3.5;
-      view.scrollTop += marker - Math.max(rect.top + margin, Math.min(rect.bottom - margin, anchor));
+      view.scrollTop += marker - Math.max(rect.top + 32, Math.min(rect.bottom - 32, anchor));
     }
     fades();
-    last = active;
   }
 
   function fit() {
@@ -222,6 +263,7 @@
       /* The CSS breakpoint controls the button. Move the same links between
          the page and a native dialog so there is only one focusable outline. */
       wheel.reset();
+      cancelAnimationFrame(slide);
       compact = !!toggle.offsetWidth;
       setMode();
       if (compact) {
