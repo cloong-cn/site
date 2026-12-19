@@ -6,31 +6,73 @@
 
 ## 开启自动收稿
 
-1. 更新站点与 Java 服务。SQLite 在启动时自动建表。新建 PostgreSQL 库使用当前的 `server/schema.sql`。已有 PostgreSQL 库请先备份，然后在仓库根目录执行 `sudo -u postgres psql -v ON_ERROR_STOP=1 -d blog < server/upgrade-weekly.sql`。
-2. 用 `openssl rand -hex 32` 生成独立令牌，填到服务器 `/etc/blog/admin.properties` 的 `weekly.token=` 后面。执行 `sudo systemctl restart blog-admin`。清空该配置并重启即可关闭接口。
-3. 选择下方一种发送方式。收稿地址为站点域名加 `admin.path` 再加 `/api/import/ai-weekly`。令牌只保存在受信任的服务端配置或脚本属性中。不要把令牌或后台路径放进 Git、网址查询参数、公开日志或聊天提示词。
-4. 收稿后打开后台「文章 → AI 周报」，检查标题、摘要、引用来源、私有链接及事实准确性，确认后发布。自动收稿只能新建草稿，没有读取文章、修改旧稿或发布权限。
+直推与 Gmail 导入都默认关闭，各用独立令牌。为同一份周报选择一种方式即可。令牌只保存在受信任的服务端配置或任务平台的密钥管理中。不要把令牌或后台路径放进 Git、网址查询参数、公开日志或聊天提示词。
 
-## 方式一 · 定时任务直推
+## 方式一 · Grok 或其他任务平台直接写入草稿
 
-先确认任务平台支持定时发出 HTTPS POST、自定义 JSON 正文、用密钥管理功能设置请求头，并能为每期保留固定 ID。由任务平台实际提供的功能决定能否直推。若只支持邮件通知，可使用下方的 Gmail 方案。
+任务平台需要能定时发送 HTTPS POST、自定义 JSON 正文，并从密钥管理中设置请求头。每期固定一个 `slug`，例如 `ai-weekly-2026-w51`。同一期重试沿用原来的 `slug`。成功收稿后停止重试，避免覆盖人工修订。
 
-请求头使用 `Content-Type: application/json` 和 `Authorization: Bearer <独立令牌>`。请求体只接收以下四个字符串字段。
+### 服务端配置
 
-```json
+1. 部署 Java 后台。直推使用现有文章表和历史版本表，SQLite 和 PostgreSQL 都无需为直推增加表。
+2. 在服务器运行 `openssl rand -hex 32`。将生成的 64 个十六进制字符填入 `/etc/blog/admin.properties` 的 `ingest.token=` 后面。不要复用登录密码、验证器密钥或 `weekly.token`。`site.origin` 第一项填正式 HTTPS 域名，`listen.host` 保持 `127.0.0.1`。
+3. 使用当前 [Nginx](../deploy/nginx.conf) 或 [Caddy](../deploy/Caddyfile) 模板，按[部署说明](deploy.md#6-配置-https-和反向代理)检查并重载代理。已有配置请同步后台的 `X-Forwarded-Proto`、`X-Real-IP` 和请求体限制。Java 只信任本机代理重写的协议头，拒绝明文 HTTP、缺少协议头或多重协议头的请求。不要公开 8788 端口。
+4. 执行 `sudo systemctl restart blog-admin`。若需停用，清空 `ingest.token` 并重启。令牌只能写草稿，无权读取、删除或发布文章。
+
+### 请求示例
+
+请求地址是 `https://你的域名/<后台路径>/api/ingest/draft`，其中 `/<后台路径>` 替换为 `admin.path` 的完整值。直接使用 HTTPS，不要通过 HTTP 重定向携带令牌。
+
+```http
+POST /<后台路径>/api/ingest/draft HTTP/1.1
+Host: example.org
+Authorization: Bearer <由密钥管理注入的令牌>
+Content-Type: application/json
+
 {
-  "id": "grok:2026-W51",
+  "slug": "ai-weekly-2026-w51",
+  "title": "AI 周报 · 2026 第 51 周｜给 AI 助手一把合适的钥匙",
   "date": "2026-12-18",
-  "subject": "AI 周报｜给 AI 助手一把合适的钥匙",
-  "body": "这一期关注自动化工具的权限边界。\n\n## 本周观察\n\n正文与[来源](https://example.org/)"
+  "tags": ["AI", "每周速报"],
+  "markdown": "这一期关注自动化工具的权限边界。\n\n## 本周观察\n\n正文与[来源](https://example.org/)"
 }
 ```
 
-- `id` 为 1 至 160 位英文字母、数字或 `._:@-`，同一期重试保持不变。数据库保存 ID 摘要，改稿或删除后重发相同 ID 也不会再建稿。
-- `date` 使用当地日期，按 ISO 周确定文章地址。例如 `2026-12-18` 对应 `/blog/ai-weekly-2026-w51/`。`subject` 最多 250 字，文章标题自动加年份、周次。`body` 为 UTF-8 纯文本或 Markdown，最多 12 万字。整个请求上限 512 KiB。原始 HTML 会被转义，请将参考资料写成 Markdown 链接。
-- HTTP 201 表示已新建草稿，200 表示该 ID 已收过。409 表示本周地址已被另一篇文章占用，需人工核对。401 请检查令牌，404 请核对路径和开关。遇到 429、5xx 或超时，用原 ID 延迟重试。
+- 仅接收上面五个字段。`slug` 以英文字母或数字开头，允许英文字母、数字和连字符，最多 120 个字符。`archive` 为归档保留地址。
+- 标题最多 120 字，日期使用 `YYYY-MM-DD`。标签最多 10 个，每个最多 30 字。Markdown 正文不能为空，不要带文章文件头。整个 UTF-8 请求最多 512 KiB，正文还受编辑器 50 万字符限制。
+- 以 `ai-weekly-` 开头的地址或带有 `AI 周报` 标签的稿件会自动归入「AI 周报」。覆盖已有草稿时保留原有系列、摘要、封面和评论设置。
+
+新稿返回 HTTP 201，更新或重复投递返回 HTTP 200，成功响应只含以下字段。
+
+```json
+{
+  "id": 42,
+  "slug": "ai-weekly-2026-w51",
+  "status": "draft",
+  "editUrl": "https://example.org/<后台路径>/#/edit/42"
+}
+```
+
+编辑链接包含后台路径，请勿公开。打开链接仍需后台登录。也可以在「文章 → AI 周报」找到草稿，核查来源、事实和排版后手动发布。
+
+**同名草稿会被覆盖，包括你手动改过的内容。** 令牌持有者可以指定任意符合格式的草稿地址。实际修改会保留历史版本，完全相同的普通草稿重复投递不增加版本。写入时会取消该草稿原有的定时发布，避免新正文沿用旧排期上线。已有线上版本的文章即便正在编辑也会拒绝写入，包括其线上地址和跳转别名。
+
+| HTTP 状态 | 处理方式 |
+| --- | --- |
+| 400 / 415 | 核对五个字段、类型、日期和 JSON 请求头 |
+| 401 / 403 / 404 | 核对令牌、HTTPS 代理头、隐藏路径和配置开关 |
+| 409 | 地址已上线或被占用。停止自动重试，人工确认 |
+| 413 | 缩短正文，确保整个请求不超过 512 KiB |
+| 429 | 单个 IP 每分钟最多 10 次提交，令牌在单个后台进程内每分钟合计最多 10 次。等待至少 60 秒 |
+| 5xx 或超时 | 确认服务状态，使用原 `slug` 和原稿延迟重试 |
+
+用 `sudo journalctl -u blog-admin -g 'ingest time='` 查看每次到达接口的请求时间、来源 IP、`slug` 和状态码。未通过鉴权或无法安全解析地址时，`slug` 记为 `-`。代理先行拒绝的请求请查代理日志。收稿日志不记录令牌、请求头或正文。
 
 ## 方式二 · Gmail 定时导入
+
+Gmail 使用独立的 `/api/import/ai-weekly` 接口。它按邮件 ID 去重，同一封邮件重复发送也不会改写现有草稿。若使用已有 PostgreSQL 库，先备份，再从仓库根目录执行 `sudo -u postgres psql -v ON_ERROR_STOP=1 -d blog < server/upgrade-weekly.sql`。新 PostgreSQL 库和 SQLite 无需额外操作。
+
+在服务器用 `openssl rand -hex 32` 生成另一个独立令牌，填入 `/etc/blog/admin.properties` 的 `weekly.token=` 后面，执行 `sudo systemctl restart blog-admin`。收稿地址为正式 HTTPS 域名加 `admin.path` 再加 `/api/import/ai-weekly`。
 
 1. 在 Gmail 中确认周报真实发件地址和标题中固定出现的文字。按这两项建立过滤器，添加专用标签 `Grok-AI-Weekly`。第一次测试可以只给一封目标邮件手动打标签。
 2. 用收件账号在 [Google Apps Script](https://script.google.com/) 建立私人项目，将 [Code.gs](../deploy/grok-weekly/Code.gs) 复制到代码文件。在「项目设置」勾选显示清单文件，使用 [appsscript.json](../deploy/grok-weekly/appsscript.json) 替换清单。默认时区为 `Asia/Shanghai`，请按收件地调整。若项目绑定自建 Google Cloud 项目，还需在那个项目启用 Gmail API。

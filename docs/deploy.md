@@ -166,7 +166,7 @@ sudo -u blog-comments env LANG=C.UTF-8 java -jar /opt/blog/blog-server.jar comme
 sudo -u blog env LANG=C.UTF-8 java -jar /opt/blog/blog-server.jar admin check --config /etc/blog/admin.properties
 ```
 
-可选的 [AI 周报自动收稿](weekly.md)默认关闭。已有 PostgreSQL 库启用收稿前需要执行 [周报迁移脚本](../server/upgrade-weekly.sql)。
+可选的 [AI 周报自动收稿](weekly.md)默认关闭。直推草稿无需迁移。已有 PostgreSQL 库启用 Gmail 导入前需要执行 [周报迁移脚本](../server/upgrade-weekly.sql)。
 
 ## 5. 启动服务
 
@@ -255,8 +255,9 @@ sh server/build.sh
 sh server/sqlite-driver.sh
 javac -encoding UTF-8 -cp server/build/blog-server.jar -d server/build/test server/test/*.java
 java -ea -cp server/build/blog-server.jar:server/build/test blog.server.WeeklyTest
+java -ea -cp server/build/blog-server.jar:server/build/test blog.server.IngestTest
 java -ea -cp server/build/blog-server.jar:server/build/test blog.server.ImportTest
 java -ea -cp server/build/blog-server.jar:server/build/test blog.server.StorageTest
 ```
 
-要用相同测试检查 PostgreSQL，可在最后一条命令末尾加上**专用空测试库**的配置文件路径。该库须已用 `server/schema.sql` 建表，测试会写入数据。
+要用相同测试检查 PostgreSQL，可在 `IngestTest` 或 `StorageTest` 命令末尾加上**专用空测试库**的配置文件路径。两项测试各自使用独立空库，须已用 `server/schema.sql` 建表，测试会写入数据。

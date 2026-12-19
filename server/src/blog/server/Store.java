@@ -126,6 +126,13 @@ final class Store {
     return out;
   }
 
+  /** Atomically claim the version which is due. A queued job must never pick up a later external draft. */
+  Integer claimDue(long id) {
+    Db.Rows r = db.with(c -> c.query("UPDATE post SET publish_at = NULL WHERE id = $1 AND deleted_at IS NULL"
+        + " AND publish_at <= " + db.now() + " RETURNING version", id));
+    return r.size() == 0 ? null : Integer.parseInt(r.get(0, "version"));
+  }
+
   /** The article (not in the trash) at this address: {id, version}, or null. */
   Map<String, Object> findBySlug(String slug) {
     Db.Rows r = db.with(c -> c.query("SELECT id, version FROM post WHERE slug = $1 AND deleted_at IS NULL", slug));
@@ -186,9 +193,58 @@ final class Store {
   }
 
   private static Db.Rows insertPost(Db.Conn c, Posts.Post p) {
+    return insertPost(c, p, false);
+  }
+
+  private static Db.Rows insertPost(Db.Conn c, Posts.Post p, boolean allowExisting) {
     return c.query("INSERT INTO post (slug, title, date, tags, description, cover, comments, body, extra, words)"
-        + " VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id, version",
+        + " VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)"
+        + (allowExisting ? " ON CONFLICT (slug) WHERE deleted_at IS NULL DO NOTHING" : "") + " RETURNING id, version",
         p.slug(), p.title(), p.date(), Json.write(p.tags()), p.description(), p.cover(), p.comments(), p.body(), Json.write(p.extra()), p.words());
+  }
+
+  record Ingested(long id, boolean created) {}
+
+  /** Insert first to serialize concurrent first deliveries on the unique active slug index. */
+  Ingested ingest(Posts.Post incoming) {
+    return db.tx(c -> {
+      String slug = incoming.slug();
+      String alias = db.sqlite ? "EXISTS (SELECT 1 FROM json_each(p.aliases) WHERE value = $1)"
+          : "jsonb_exists(p.aliases, $1)";
+      if (c.query("SELECT 1 FROM post p JOIN post_revision r ON r.id = p.published_revision"
+          + " WHERE p.deleted_at IS NULL AND (r.slug = $1 OR " + alias + ") LIMIT 1", slug).size() > 0)
+        throw publishedConflict();
+
+      Db.Rows inserted = insertPost(c, incoming, true);
+      if (inserted.size() > 0) {
+        long id = num(inserted.get(0, "id"));
+        revision(c, id, incoming, "import");
+        return new Ingested(id, true);
+      }
+      // SQLite already holds the write lock (BEGIN IMMEDIATE). Lock the actual row in PostgreSQL.
+      Db.Rows rows = c.query("SELECT p.id, p.published_revision, p.publish_at, " + fields("p")
+          + " FROM post p WHERE p.slug = $1 AND p.deleted_at IS NULL" + (db.sqlite ? "" : " FOR UPDATE"), slug);
+      if (rows.size() == 0) throw new Http.Fail(409, "changed", "文章地址已更改，请重试");
+      Map<String, String> row = rows.maps().getFirst();
+      if (row.get("published_revision") != null) throw publishedConflict();
+      long id = num(row.get("id"));
+      Posts.Post old = post(row);
+      // The sender owns only the five input fields. Retain editor settings and any existing series.
+      List<String> extra = new ArrayList<>(old.extra());
+      if (extra.stream().noneMatch(line -> line.matches("series\\s*[:=].*"))) extra.addAll(incoming.extra());
+      Posts.Post next = new Posts.Post(slug, incoming.title(), incoming.date(), incoming.tags(),
+          old.description(), old.cover(), old.comments(), incoming.body(), extra);
+      if (old.equals(next) && row.get("publish_at") == null) return new Ingested(id, false);
+      c.query("UPDATE post SET title = $2, date = $3, tags = $4, body = $5, extra = $6, words = $7,"
+          + " version = version + 1, updated_at = " + db.now() + ", publish_at = NULL WHERE id = $1",
+          id, next.title(), next.date(), Json.write(next.tags()), next.body(), Json.write(next.extra()), next.words());
+      revision(c, id, next, "import");
+      return new Ingested(id, false);
+    });
+  }
+
+  private static Http.Fail publishedConflict() {
+    return new Http.Fail(409, "published", "这个地址对应已发布文章，不能通过收稿接口覆盖");
   }
 
   /** A receipt survives renames, edits and deletion. A failed insert rolls it back too. */

@@ -21,7 +21,7 @@ import java.util.Map;
  * Admin routes under {admin.path}/api/ — a secret address set only on the server, so the page and
  * this API cannot even be found from outside. Only you use it: sign in with the password and the six-digit code from
  * your phone, then write and publish articles, moderate comments, edit the home page, roll back a release and get the
- * backups. The optional import/ai-weekly endpoint has a separate draft-only bearer token.
+ * backups. The optional draft endpoints each have a separate bearer token.
  *
  * <pre>
  * POST login {password, code}   POST logout   GET me
@@ -76,6 +76,10 @@ final class Admin implements HttpHandler {
       if (!path.startsWith(base + "/")) throw new Http.Fail(404, "not_found", "没有这个地址");
       String route = path.substring(base.length() + 1);
       String method = x.getRequestMethod();
+      if (route.equals("ingest/draft")) {
+        Ingest.receive(x, cfg, store, limiter);
+        return;
+      }
       if (route.equals("import/ai-weekly")) {
         Weekly.receive(x, cfg.weeklyKey, store, limiter);
         return;
@@ -253,15 +257,14 @@ final class Admin implements HttpHandler {
   }
 
   /**
-   * Publishes an article in the background: the version the editor showed (version), or, from the clock (定时发布),
-   * whatever is saved when its time comes (version -1).
+   * Publishes the version the editor confirmed or the scheduler claimed when the article came due.
    */
   private Jobs.Job startPublish(long id, int version, String label) {
     site.requireReady();
     return jobs.submit(label, j -> {
       Store.Current c = store.current(id);
       if (c.deleted()) throw new Http.Fail(409, "trashed", "这篇文章在回收站里");
-      if (version >= 0 && c.version() != version) throw new Http.Fail(409, "changed", "发布前文章又被改过了，再点一次发布");
+      if (c.version() != version) throw new Http.Fail(409, "changed", "发布前文章又被改过了，再点一次发布");
       String live = site.publish(j, label, dir -> writeContent(dir, id, c.post(), Store.aliasesAfter(c)));
       store.markPublished(c);
       if (c.liveSlug() != null && !c.liveSlug().equals(c.post().slug())) {
@@ -303,10 +306,11 @@ final class Admin implements HttpHandler {
   void runDue() {
     if (!site.ready()) return;
     for (long id : store.due()) {
+      Integer version = store.claimDue(id);
+      if (version == null) continue;
       Store.Current cur = store.current(id);
-      store.schedule(id, null);
-      if (cur.deleted()) continue;
-      startPublish(id, -1, "定时发布：" + cur.post().title());
+      if (cur.deleted() || cur.version() != version) continue;
+      startPublish(id, version, "定时发布：" + cur.post().title());
       Log.info("scheduled article %d (%s): publishing", id, cur.post().slug());
     }
   }

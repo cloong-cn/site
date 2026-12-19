@@ -22,6 +22,7 @@ final class AdminConfig {
   final String siteUrl;
   final String ownerName;
   final String weeklyKey;
+  final String ingestKey;
   final String adminHash;
   final String totpSecret;
   final boolean cookieSecure;
@@ -47,6 +48,14 @@ final class AdminConfig {
     if (!adminHash.startsWith("pbkdf2-sha256$")) p.problems.add("admin.passwordHash 没有填写（用 hash-password 生成）");
     totpSecret = p.str("admin.totpSecret", "").replace(" ", "").toUpperCase();
     if (Totp.decode(totpSecret) == null || totpSecret.length() < 26) p.problems.add("admin.totpSecret 没有填写或格式不对（用 totp-setup 生成）");
+    ingestKey = p.str("ingest.token", "");
+    if (!ingestKey.isEmpty()) {
+      if (!ingestKey.matches("[A-Za-z0-9_-]{43,128}") || (ingestKey.matches("[a-fA-F0-9]+") && ingestKey.length() < 64))
+        p.problems.add("ingest.token 请用 openssl rand -hex 32 生成，留空关闭");
+      if (ingestKey.equals(weeklyKey) || ingestKey.equalsIgnoreCase(totpSecret) || Guard.verifyPassword(adminHash, ingestKey))
+        p.problems.add("ingest.token 必须使用独立令牌");
+      if (!siteUrl.startsWith("https://")) p.problems.add("启用收稿时 site.origin 的首个地址必须是 HTTPS");
+    }
     cookieSecure = !"false".equalsIgnoreCase(p.str("admin.cookieSecure", "true"));
     path = p.str("admin.path", "").replaceAll("/+$", "");
     if (!PATH.matcher(path).matches()) {

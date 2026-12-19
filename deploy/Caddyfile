@@ -45,10 +45,15 @@ yourname.dev {
 		}
 	}
 	handle /ADMIN_PATH/api/* {
-		request_body {
+		request_body /ADMIN_PATH/api/ingest/draft {
+			max_size 524288
+		}
+		@other_admin not path /ADMIN_PATH/api/ingest/draft
+		request_body @other_admin {
 			max_size 300MB
 		}
 		reverse_proxy 127.0.0.1:8788 {
+			header_up X-Forwarded-Proto {scheme}
 			header_up X-Real-IP {remote_host}
 			header_up -X-Forwarded-For
 			flush_interval -1
