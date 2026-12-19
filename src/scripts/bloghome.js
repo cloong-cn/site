@@ -9,6 +9,51 @@
     return;
   }
 
+  var topics = home.querySelectorAll('[data-topic]');
+  var rows = Array.from(home.querySelectorAll('[data-topics]'), function (row) {
+    var label = row.querySelector('.row-tag');
+    return { el: row, tags: JSON.parse(row.dataset.topics), label: label, primary: label.textContent };
+  });
+  topics.forEach(function (link) {
+    link.addEventListener('click', function (e) {
+      if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || e.button) return;
+      e.preventDefault();
+      var tag = link.dataset.topic, count = 0;
+      topics.forEach(function (item) { item.removeAttribute('aria-current'); });
+      link.setAttribute('aria-current', 'true');
+      rows.forEach(function (row) {
+        row.el.hidden = !row.tags.includes(tag);
+        if (!row.el.hidden) {
+          row.label.textContent = tag || row.primary;
+          count++;
+        }
+      });
+      home.querySelector('[data-all-posts]').href = link.href;
+      home.querySelector('[data-filter-status]').textContent = (tag || '全部') + '，显示 ' + count + ' 篇文章';
+    });
+  });
+
+  var search = home.querySelector('.bh-search-toggle'), input = home.querySelector('#bh-q');
+  function showSearch(open) {
+    search.setAttribute('aria-expanded', String(open));
+    (open ? input : search).focus();
+  }
+  search.addEventListener('click', function () { showSearch(search.getAttribute('aria-expanded') !== 'true'); });
+  input.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape' && !input.value && search.offsetWidth) showSearch(false);
+  });
+
+  var toggle = home.querySelector('.now-toggle'), details = home.querySelector('.now-details');
+  var small = matchMedia('(max-width: 799px)');
+  function disclosure(open) {
+    toggle.setAttribute('aria-expanded', String(open));
+    details.inert = small.matches && !open;
+  }
+  toggle.addEventListener('click', function () { disclosure(toggle.getAttribute('aria-expanded') !== 'true'); });
+  function sync() { disclosure(toggle.getAttribute('aria-expanded') === 'true'); }
+  small.addEventListener('change', sync);
+  sync();
+
   var feature = home.querySelector('.feature');
   var canvas = feature && feature.querySelector('canvas');
   var scene = canvas && Site.scene.create(canvas);

@@ -1,5 +1,5 @@
 import { weekDialog } from './weather.mjs';
-import { esc, icon, topNav, footer, picture, placeholder, postList } from './util.mjs';
+import { esc, icon, topNav, footer, picture, placeholder } from './util.mjs';
 
 function hud() {
   return `<div class="hud container">
@@ -18,29 +18,11 @@ function hero(cfg, ctx) {
 <h1 class="hero-name reveal" id="hero-title" style="--i:1">${esc(cfg.name)}</h1>
 <p class="hero-intro reveal" style="--i:2">${esc(cfg.hero.intro)}</p>
 <div class="hero-actions reveal" style="--i:3">
-${cfg.work?.projects?.length ? '<a class="btn btn-primary" href="#work">查看作品</a>' : ''}
+${cfg.work?.projects?.length ? `<a class="btn btn-primary" href="${ctx.href('/work/')}">查看作品</a>` : ''}
 <a class="text-link" href="${ctx.href('/blog/')}">阅读博客${icon.arrow}</a>
 </div>
 </div>
 ${hud()}
-</section>`;
-}
-
-function sectionHead(id, title, lead, action = '') {
-  return `<header class="sec-head">
-<h2 class="sec-title" id="${id}-title">${title}</h2>
-${lead ? `<p class="sec-lead">${esc(lead)}</p>` : ''}
-${action}
-</header>`;
-}
-
-function blog(cfg, ctx, posts) {
-  const link = `<a class="text-link" href="${ctx.href('/blog/')}">前往博客${icon.arrow}</a>`;
-  return `<section class="sec sec-blog" id="blog" aria-labelledby="blog-title">
-<div class="container sec-inner">
-${sectionHead('blog', '最新文章', cfg.blog.lead, link)}
-${posts.length ? postList(posts.slice(0, 3), ctx) : '<p class="post-empty">第一篇文章即将发布。</p>'}
-</div>
 </section>`;
 }
 
@@ -58,7 +40,7 @@ function project(p, ctx) {
     media = '<canvas class="live-canvas" data-live="planet" aria-hidden="true"></canvas>';
   } else if (p.media) {
     media = placeholder(p.media) + picture(p.media, ctx.asset(''), {
-      alt: `${p.name}的截图`, sizes: '(max-width: 720px) calc(100vw - 48px), 430px',
+      alt: `${p.name}的截图`, sizes: '(max-width: 720px) calc(100vw - 48px), 500px',
     });
   } else if (src) {
     media = `<img src="${esc(src)}" alt="${esc(p.name)}的截图" loading="lazy" decoding="async">`;
@@ -66,50 +48,59 @@ function project(p, ctx) {
 
   return `<article class="tile">
 ${media ? `<div class="tile-media">${media}</div>` : ''}
-<h3 class="project-name">${title}</h3>
+<h2 class="project-name">${title}</h2>
 ${p.desc ? `<p class="project-desc">${esc(p.desc)}</p>` : ''}
 ${p.stack ? `<p class="project-stack">${esc(p.stack)}</p>` : ''}
 ${links.length ? `<div class="project-links">${links.join('')}</div>` : ''}
 </article>`;
 }
 
-function work(cfg, ctx) {
-  const projects = cfg.work?.projects;
-  if (!projects?.length) return '';
-  const toggle = projects.length > 2 ? `<button type="button" class="text-link work-toggle" aria-controls="projects" aria-expanded="false" hidden>
-<span>全部作品</span>${icon.arrow}
-</button>` : '';
-  return `<section class="sec sec-work" id="work" aria-labelledby="work-title">
-<div class="container sec-inner">
-${sectionHead('work', '精选作品', cfg.work.lead, toggle)}
-<div class="work-grid${toggle ? ' is-compact' : ''}" id="projects">
+export function workPage(cfg, ctx) {
+  const { projects, lead } = cfg.work;
+  return {
+    path: '/work/', title: '作品', description: lead, bodyClass: 'portfolio',
+    body: `${topNav(cfg, ctx, { current: 'work' })}
+<main id="main" class="container subpage">
+<header class="section-intro">
+<h1>作品</h1>
+${lead ? `<p>${esc(lead)}</p>` : ''}
+</header>
+<div class="work-grid">
 ${projects.map((p) => project(p, ctx)).join('\n')}
 </div>
-</div>
-</section>`;
+${footer(cfg, ctx)}
+</main>`,
+    scripts: ['site-core.js', 'site-work.js'],
+  };
 }
 
-/* ------------------------------------------------------------------ about */
-
-const facts = (cfg) => cfg.about.facts || [];
-
-function about(cfg, ctx) {
-  return `<section class="sec sec-about" id="about" aria-labelledby="about-title">
-<div class="container sec-inner">
-${sectionHead('about', '关于', '')}
+export function aboutPage(cfg, ctx) {
+  const { statement, facts = [] } = cfg.about;
+  return {
+    path: '/about/', title: '关于', description: statement, bodyClass: 'profile',
+    body: `${topNav(cfg, ctx, { current: 'about' })}
+<main id="main" class="container subpage">
+<header class="profile-head">
+<canvas data-live="planet" aria-hidden="true"></canvas>
+<h1>${esc(cfg.name)}</h1>
+<p>${esc(cfg.role)}</p>
+</header>
 <div class="about-grid">
-<p class="statement">${esc(cfg.about.statement)}</p>
-<div>
-<dl class="facts">${facts(cfg).map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>
-<div class="social">${cfg.links.map((l) => `<a class="text-link" href="${esc(l.href)}" target="_blank" rel="noopener">${esc(l.label)} ${icon.external}</a>`).join('')}<a class="text-link" href="${ctx.href('/rss.xml')}">RSS 订阅</a></div>
+<section><h2 class="sec-title">关于我</h2>
+<p class="statement">${esc(statement)}</p>
+<div class="social">
+<a class="text-link" href="${ctx.href('/blog/')}">阅读博客${icon.arrow}</a>
+${cfg.work?.projects?.length ? `<a class="text-link" href="${ctx.href('/work/')}">查看作品${icon.arrow}</a>` : ''}
+</div></section>
+${facts.length ? `<dl class="facts">${facts.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>` : ''}
 </div>
-</div>
-${footer(cfg, ctx, '<a href="https://open-meteo.com/" target="_blank" rel="noopener">天气数据 Open-Meteo</a>')}
-</div>
-</section>`;
+${footer(cfg, ctx)}
+</main>`,
+    scripts: ['site-core.js', 'site-work.js'],
+  };
 }
 
-export function homePage(cfg, ctx, posts) {
+export function homePage(cfg, ctx) {
   return {
     path: '/',
     data: {
@@ -124,9 +115,6 @@ export function homePage(cfg, ctx, posts) {
     body: `${topNav(cfg, ctx, { home: true })}
 <main id="main" class="home-main">
 ${hero(cfg, ctx)}
-${work(cfg, ctx)}
-${blog(cfg, ctx, posts)}
-${about(cfg, ctx)}
 </main>
 ${weekDialog()}`,
     scripts: ['site-core.js', 'site-home.js'],

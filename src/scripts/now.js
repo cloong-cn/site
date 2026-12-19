@@ -62,7 +62,11 @@
   function tick() {
     var now = Date.now(), off = offsetIn(zone, now);
     if (off == null) return;
-    Site.roll(clock, hmAt(now, off), card.hidden);
+    var value = hmAt(now, off);
+    Site.roll(clock, value, card.hidden);
+    var mini = document.querySelector('[data-mini-time]');
+    mini.textContent = value;
+    mini.parentNode.hidden = false;
     card.querySelector('[data-w-date]').textContent = dateAt(now, off);
     card.querySelector('[data-w-diff]').textContent = apart(off);
     card.hidden = false;

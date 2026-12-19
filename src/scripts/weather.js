@@ -42,12 +42,14 @@
   function unavailable() {
     if (!card) return;
     status.textContent = '天气暂时不可用';
+    fill('.now-mini-weather', '天气暂不可用');
     retry.hidden = false;
   }
   function locate() {
     if (card) {
       retry.hidden = true;
       status.textContent = '正在获取天气…';
+      fill('.now-mini-weather', '天气加载中');
     }
     var tz = '';
     try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch (e) { /* old browser */ }
@@ -66,6 +68,7 @@
       var city = local ? owner.querySelector('.now-location span').textContent : place.city;
       fill('[data-w-city]', city);
       if (local) fill('[data-w-source]', city + '当地天气');
+      if (card) card.dataset.local = String(!!local);
       if (card) fill('[data-w-label]', local ? city + '天气' : '你那边 · ' + city);
       weather();
     });
@@ -168,6 +171,7 @@
     var s = sky(w.code, w.day !== 0, w.wind);
     var alt = Site.daylight.sunAlt(Date.now(), place.lat, place.lon);
     if (card) {
+      fill('.now-mini-weather', (card.dataset.local === 'true' ? '' : place.city + ' ') + s.text + ' ' + deg(t));
       fill('[data-w-temp]', deg(t));
       fill('[data-w-sky]', s.text);
       fill('[data-w-range]', w.lo != null && w.hi != null ? deg(w.lo) + ' / ' + deg(w.hi) : '');

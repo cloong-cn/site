@@ -1,8 +1,16 @@
-/* Home — the planet, selected work, writing, local details and a word about me.
-   Here: the hero's entrance, the top bar, the planet and the line of local details under it. */
+/* Home — a single full-height scene. */
 (function () {
   'use strict';
 
+  /* Preserve bookmarks from the former single-page layout. */
+  function legacySection() {
+    var id = location.hash.slice(1);
+    if (!/^(work|about|blog)$/.test(id)) return;
+    var link = document.querySelector('.nav-links a[href*="' + id + '/"]');
+    if (link) location.replace(link.href);
+  }
+  legacySection();
+  window.addEventListener('hashchange', legacySection);
   var html = document.documentElement;
   var hero = document.querySelector('.sec-hero');
   if (!hero) return;
@@ -18,62 +26,6 @@
     requestAnimationFrame(function () { requestAnimationFrame(function () { hero.classList.remove('is-instant'); }); });
   } else requestAnimationFrame(function () { hero.classList.add('is-active'); });
 
-  /* ======================================================================
-     Top bar: glass once the planet has scrolled away; the section in view is marked
-     ====================================================================== */
-  var bar = document.querySelector('.topbar');
-  var links = document.querySelectorAll('[data-top-link]');
-  var marked = null;
-  var sections = document.querySelectorAll('.home-main > section');
-  /* the planet on screen at all: the shooting stars wait for it */
-  var heroOnScreen = true;
-  function syncBar() {
-    var y = window.scrollY, barH = bar ? bar.offsetHeight : 56;
-    var wasOnScreen = heroOnScreen;
-    heroOnScreen = y < hero.offsetHeight;
-    if (!wasOnScreen && heroOnScreen) kick();
-    /* glass a little before the planet has gone, so the pill at its foot never slides under bare words */
-    html.classList.toggle('top-solid', y >= hero.offsetHeight - barH - 72);
-    /* Keep short sections active when a link places them directly below the bar. */
-    var line = Math.min(window.innerHeight / 3, barH + 120), id = '';
-    for (var i = 0; i < sections.length; i++) {
-      var bounds = sections[i].getBoundingClientRect();
-      if (bounds.height && bounds.top <= line) id = sections[i].id;
-    }
-    if (y + window.innerHeight >= html.scrollHeight - 1) id = 'about';
-    if (id === marked) return;
-    marked = id;
-    for (var k = 0; k < links.length; k++) {
-      if (links[k].getAttribute('data-top-link') === id) links[k].setAttribute('aria-current', 'true');
-      else links[k].removeAttribute('aria-current');
-    }
-  }
-  window.addEventListener('scroll', syncBar, { passive: true });
-  syncBar();
-
-  /* With no script the complete portfolio is visible, including images and links. */
-  var workToggle = document.querySelector('.work-toggle');
-  if (workToggle) {
-    var projects = document.getElementById('projects');
-    workToggle.hidden = false;
-    workToggle.addEventListener('click', function () {
-      var compact = projects.classList.toggle('is-compact');
-      workToggle.setAttribute('aria-expanded', String(!compact));
-      workToggle.querySelector('span').textContent = compact ? '全部作品' : '收起作品';
-      if (!compact) {
-        liveLayout();
-        Site.stagger(projects.children);
-        if (projects.getBoundingClientRect().top > window.innerHeight * 0.6) {
-          projects.closest('section').scrollIntoView({ block: 'start' });
-        }
-      }
-      syncBar();
-    });
-  }
-
-  /* ======================================================================
-     Hero
-     ====================================================================== */
   var canvas = hero.querySelector('.hero-canvas');
   var nameEl = hero.querySelector('.hero-name');
   var actions = hero.querySelector('.hero-actions');
@@ -123,7 +75,7 @@
   function step(now) {
     if (loopRaf) cancelAnimationFrame(loopRaf);
     loopRaf = 0;
-    if (!heroOnScreen || document.hidden) return;
+    if (document.hidden) return;
     var rest = S.limb - altitude() * S.D, hidden = S.limb + S.lr * 2.6;
     if (parked) S.ly = hidden;
     else if (riseAt >= 0) {
@@ -147,7 +99,7 @@
     if (riseAt >= 0 || meteor) loopRaf = requestAnimationFrame(step);
   }
   function kick() { if (!loopRaf) loopRaf = requestAnimationFrame(step); }
-  document.addEventListener('visibilitychange', function () { if (!document.hidden && heroOnScreen) kick(); });
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) kick(); });
   function rise() {
     parked = false;
     riseAt = reduce.matches ? -1 : performance.now();
@@ -173,7 +125,7 @@
   }
   function scheduleMeteor() {
     setTimeout(function () {
-      if (!reduce.matches && scene && heroOnScreen && !document.hidden && !S.day && !meteor && riseAt < 0 && !parked) shootingStar();
+      if (!reduce.matches && scene && !document.hidden && !S.day && !meteor && riseAt < 0 && !parked) shootingStar();
       scheduleMeteor();
     }, 15000 + Math.random() * 30000);
   }
@@ -210,80 +162,6 @@
     });
   }
 
-  /* ======================================================================
-     The planet project's tile: the same scene, live, at the size of the tile. It follows the theme and catches
-     the pointer like the big one, and is only drawn once the tile comes near the screen
-     ====================================================================== */
-  var liveCanvas = document.querySelector('[data-live="planet"]');
-  var live = null;
-  var LS = { w: 0, h: 0, dpr: 1, day: false, cx: 0, cy: 0, R: 0, lx: 0, ly: 0, lr: 12, leak: 0, px: -1e4, py: -1e4, pon: 0, mx: 0, my: 0, ma: 0, mi: 0, ml: 1 };
-  function liveLayout() {
-    if (!live) return;
-    var w = liveCanvas.clientWidth, h = liveCanvas.clientHeight;
-    if (!w || !h) return;
-    LS.w = w; LS.h = h;
-    LS.dpr = Site.scene.pixelRatio(w, h);
-    LS.R = 1.7 * w;
-    LS.cx = 0.66 * w;
-    LS.cy = 0.6 * h + LS.R;
-    LS.lx = 0.76 * w;
-    LS.lr = Math.max(8, Math.min(15, 0.025 * w));
-    LS.ly = LS.cy - Math.sqrt(LS.R * LS.R - Math.pow(LS.lx - LS.cx, 2)) - 0.2 * h;
-    liveCanvas.width = Math.round(w * LS.dpr);
-    liveCanvas.height = Math.round(h * LS.dpr);
-    liveDraw();
-  }
-  function liveDraw() {
-    if (!live) return;
-    LS.day = html.getAttribute('data-theme') === 'light';
-    var lh = Math.sqrt(Math.pow(LS.lx - LS.cx, 2) + Math.pow(LS.ly - LS.cy, 2)) - LS.R;
-    LS.leak = Math.exp(-Math.pow((lh - 0.3 * LS.lr) / (1.8 * LS.lr), 2));
-    live.draw(LS);
-  }
-  function liveStart() {
-    if (live || !liveCanvas || !Site.scene) return;
-    live = Site.scene.create(liveCanvas);
-    liveLayout();
-  }
-  if (liveCanvas) {
-    if ('IntersectionObserver' in window) {
-      var lio = new IntersectionObserver(function (es) { if (es[0].isIntersecting) { lio.disconnect(); liveStart(); } }, { rootMargin: '300px' });
-      lio.observe(liveCanvas);
-    } else liveStart();
-    document.addEventListener('site:theme', liveDraw);
-    if (finePointer.matches) {
-      var lRaf = 0, lx = -999, ly = -999;
-      var liveFrame = function () {
-        lRaf = 0;
-        if (!live) return;
-        var r = liveCanvas.getBoundingClientRect(), on = lx > -999;
-        LS.px = on ? lx - r.left : -1e4;
-        LS.py = on ? ly - r.top : -1e4;
-        var pd = Math.abs(Math.sqrt(Math.pow(LS.px - LS.cx, 2) + Math.pow(LS.py - LS.cy, 2)) - LS.R);
-        LS.pon = on ? Math.exp(-pd / 160) : 0;
-        liveDraw();
-      };
-      var tileEl = liveCanvas.closest('.tile') || liveCanvas;
-      tileEl.addEventListener('pointermove', function (e) {
-        if (e.pointerType !== 'mouse') return;
-        lx = e.clientX; ly = e.clientY;
-        if (!lRaf) lRaf = requestAnimationFrame(liveFrame);
-      });
-      tileEl.addEventListener('pointerleave', function () { lx = ly = -999; if (!lRaf) lRaf = requestAnimationFrame(liveFrame); });
-    }
-  }
-
-  /* the blurred stand-ins under the screenshots go once the pictures are there */
-  [].forEach.call(document.querySelectorAll('.tile-media .media-ph'), function (ph) {
-    var img = ph.parentNode.querySelector('img');
-    function gone() { ph.remove(); }
-    /* downloaded is not yet drawn: wait for the decoding too, so nothing blank shows in between */
-    function loaded() { if (img.decode) img.decode().then(gone, gone); else gone(); }
-    if (!img) gone();
-    else if (img.complete && img.naturalWidth) loaded();
-    else img.addEventListener('load', loaded, { once: true });
-  });
-
   var resizeT = 0, lastW = window.innerWidth;
   window.addEventListener('resize', function () {
     clearTimeout(resizeT);
@@ -293,8 +171,6 @@
       lastW = window.innerWidth;
       layout();
       step(performance.now());
-      liveLayout();
-      syncBar();
     }, 120);
   });
 })();

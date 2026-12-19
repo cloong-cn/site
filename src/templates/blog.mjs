@@ -1,5 +1,5 @@
 import { weekDialog } from './weather.mjs';
-import { esc, md, ymd, longDate, icon, topNav, footer, picture, postList, wan } from './util.mjs';
+import { esc, md, ymd, longDate, icon, topNav, footer, picture, wan } from './util.mjs';
 
 /* the same floating capsule as the home page (util.mjs) */
 const pageTop = (cfg, ctx, current) => topNav(cfg, ctx, { current });
@@ -36,11 +36,43 @@ ${p.description ? `<p class="feature-desc">${esc(p.description)}</p>` : ''}
 </a>`;
 }
 
-function topics(tags, ctx) {
-  return tags.map((t) => `<li><a href="${tagHref(ctx, t.name)}">${esc(t.name)}<span class="num" aria-label="${t.count} 篇">${t.count}</span></a></li>`).join('');
+/* Keep five recent results per topic, sharing rows for posts with multiple tags.
+   The featured post is omitted only in the default view. */
+function recentPosts(posts, first, tags, ctx) {
+  const counts = new Map();
+  const rows = [];
+  const year = new Date().getFullYear();
+  for (const p of posts) {
+    const filters = [];
+    for (const t of [p !== first ? '' : null, ...p.tags]) {
+      if (t == null) continue;
+      const count = counts.get(t) || 0;
+      if (count < 5) {
+        filters.push(t);
+        counts.set(t, count + 1);
+      }
+    }
+    if (!filters.length) continue;
+    const date = p.date.getFullYear() === year ? md(p.date) : ymd(p.date);
+    rows.push(`<li data-topics="${esc(JSON.stringify(filters))}"${filters.includes('') ? '' : ' hidden'}>
+<a class="row" href="${ctx.href(`/blog/${p.slug}/`)}">
+<h3 class="row-title">${p.draft ? '<span class="row-draft">草稿</span>' : ''}${esc(p.title)}</h3>
+<span class="row-meta"><span class="row-tag">${esc(p.tags[0])}</span><span>${p.minutes} 分钟</span><time datetime="${ymd(p.date)}">${date}</time></span>
+${icon.external}
+</a></li>`);
+  }
+  const archive = ctx.href(ARCHIVE);
+  return `<section class="bh-recent" aria-labelledby="bh-recent">
+<header class="bh-sec-head"><h2 id="bh-recent">最近更新</h2>
+<a class="text-link" href="${archive}" data-all-posts>全部文章${icon.arrow}</a></header>
+${tags.length ? `<nav class="topics" aria-label="按主题筛选">
+<a href="${archive}" data-topic="" aria-current="true">全部</a>
+${tags.map(({name}) => `<a href="${tagHref(ctx, name)}" data-topic="${esc(name)}">${esc(name)}</a>`).join('\n')}
+</nav>` : ''}
+<ol class="post-list">${rows.join('\n')}</ol>
+<span class="sr-only" role="status" data-filter-status></span>
+</section>`;
 }
-
-const secHead = (id, title, link = '') => `<header class="bh-sec-head"><h2 id="${id}">${title}</h2>${link}</header>`;
 
 /* A personal update can stand on its own if the author has not shared a time zone. */
 function now(cfg, ctx) {
@@ -48,8 +80,14 @@ function now(cfg, ctx) {
   const zone = cfg.here?.timeZone;
   const city = cfg.here?.city || zone?.split('/').pop().replace(/_/g, ' ');
   return `<section class="bh-now" id="now" aria-labelledby="bh-now">
-${secHead('bh-now', '此刻')}
+<button class="now-toggle" type="button" aria-expanded="false" aria-controls="now-details">
+<span class="now-label">此刻</span>
+${zone ? `<span class="now-mini-clock" hidden>${esc(city)} <b class="num" data-mini-time></b></span>` : ''}
+<span class="now-mini-weather"></span>${icon.chevron}
+</button>
+<div id="now-details" class="now-details"><div class="now-clip">
 <div class="now-card">
+<h2 id="bh-now" class="now-label">此刻</h2>
 ${zone ? `<div class="w-time" data-w-time data-tz="${esc(zone)}" data-tz-src="${ctx.asset(ctx.files['tz.json'])}" hidden>
 <p class="now-location"><span>${esc(city)}</span><span data-w-diff></span></p>
 <p class="now-clock num" data-w-clock></p>
@@ -70,22 +108,14 @@ ${zone ? `<div class="w-time" data-w-time data-tz="${esc(zone)}" data-tz-src="${
 </div>
 ${note ? `<p class="now-note">${esc(note)}</p>` : ''}
 </div>
+</div></div>
 </section>`;
 }
 
 export function blogHomePage(cfg, ctx, posts, tags) {
   const lead = cfg.blog?.lead || '';
   const first = posts.find((p) => p.pinned) || posts[0];
-  const recent = posts.filter((p) => p !== first).slice(0, 5);
-  const sidebar = [
-    now(cfg, ctx),
-    tags.length ? `<section class="bh-topics" aria-labelledby="bh-topics">
-${secHead('bh-topics', '主题')}
-<ul class="topics">${topics(tags, ctx)}</ul>
-</section>` : '',
-  ].join('');
   const archiveHref = ctx.href(ARCHIVE);
-  const allLink = `<a class="text-link" href="${archiveHref}">全部文章${icon.arrow}</a>`;
   return {
     path: BLOG,
     title: '博客',
@@ -106,25 +136,19 @@ ${secHead('bh-topics', '主题')}
 <header class="bh-head">
 <h1 class="bh-title">技术笔记</h1>
 ${lead ? `<p class="bh-lead">${esc(lead)}</p>` : ''}
-<a class="text-link bh-rss" href="${ctx.href('/rss.xml')}">RSS 订阅${icon.external}</a>
-<div class="bh-actions">
-<form class="bh-search" action="${archiveHref}" method="get" role="search">
+<button type="button" class="bh-search-toggle" aria-controls="bh-search" aria-expanded="false" aria-label="搜索文章">${icon.search}</button>
+<form class="bh-search" id="bh-search" action="${archiveHref}" method="get" role="search">
 ${icon.search}<label class="sr-only" for="bh-q">搜索文章</label>
 <input id="bh-q" name="q" type="search" placeholder="搜索文章" autocomplete="off" enterkeyhint="search">
 </form>
-${tags.length ? `<a class="text-link" href="#bh-topics">按主题浏览${icon.chevron}</a>` : ''}
-</div>
+<a class="text-link bh-rss" href="${ctx.href('/rss.xml')}" aria-label="RSS 订阅">
+<svg width="16" height="16" viewBox="0 0 20 20" fill="none" aria-hidden="true"><circle cx="4" cy="16" r="1.7" fill="currentColor"/><path d="M3 9a8 8 0 0 1 8 8M3 3a14 14 0 0 1 14 14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>RSS</a>
 </header>
-
+<div class="bh-highlights">
 ${first ? feature(first, ctx) : '<p class="empty">第一篇文章即将发布。</p>'}
-
-${recent.length || sidebar ? `<div class="bh-sec bh-content">
-${recent.length ? `<section class="bh-recent" aria-labelledby="bh-recent">
-${secHead('bh-recent', '最近更新', allLink)}
-${postList(recent, ctx)}
-</section>` : ''}
-${sidebar ? `<aside class="bh-side" aria-label="近况与主题">${sidebar}</aside>` : ''}
-</div>` : ''}
+${now(cfg, ctx)}
+</div>
+${posts.length > 1 ? recentPosts(posts, first, tags, ctx) : ''}
 
 <div class="archive-foot">${footer(cfg, ctx, '<a href="https://open-meteo.com/" target="_blank" rel="noopener">天气数据 Open-Meteo</a>')}</div>
 </div>
@@ -653,7 +677,7 @@ ${field('slug', '网址（/gallery/ 后面那段）', 'maxlength="80" spellcheck
 
 <div class="pane" data-pane="site" hidden>
 <div class="pane-head"><h1 class="pane-title">主页</h1><button class="btn btn-primary pane-action" type="button" data-site-save>保存并发布</button></div>
-<p class="pane-sub">首页上的名字、介绍、链接、作品、服务和“关于”。保存后自动重新发布。</p>
+<p class="pane-sub">首页介绍、博客近况、个人链接、作品和关于页面。保存后自动重新发布。</p>
 <form class="site-form" data-site-form novalidate></form>
 </div>
 
