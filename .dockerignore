@@ -1,0 +1,13 @@
+**
+!package.json
+!site.config.mjs
+!content/**
+!scripts/**
+!src/**
+!server/src/**
+!server/build.sh
+!server/sqlite.sql
+!deploy/docker/**
+!deploy/build-site.sh
+!deploy/Caddyfile
+!server/schema.sql

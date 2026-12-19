@@ -2,7 +2,7 @@
 
 用 Markdown 写文章，在作品页展示项目，用图集记录生活。访客直接读取构建好的 HTML。你可以只托管静态文件，也可以在自己的服务器上运行编辑后台和评论服务。
 
-[本地预览](#本地预览) · [纯静态部署](#纯静态部署) · [部署编辑后台](docs/deploy.md) · [思源笔记](#从思源笔记发布) · [AI 周报](docs/weekly.md) · [写作指南](docs/writing.md)
+[Docker 一键部署](#docker-一键部署) · [本地预览](#本地预览) · [纯静态部署](#纯静态部署) · [部署编辑后台](docs/deploy.md) · [思源笔记](#从思源笔记发布) · [AI 周报](docs/weekly.md) · [写作指南](docs/writing.md)
 
 ## 功能亮点
 
@@ -20,9 +20,26 @@
 | --- | --- | --- |
 | [纯静态](#纯静态部署) | `content/blog/*.md` | 用本地编辑器写作，想把站点放在静态托管平台或 CDN 上 |
 | [Java + SQLite](docs/deploy.md#sqlite) | 服务器本地文件 | 单机自托管，需要在线编辑和评论，希望少维护一个服务 |
+| [Docker Compose](#docker-一键部署) | PostgreSQL 16 | 一台服务器同时运行博客、后台、评论和数据库 |
 | [Java + PostgreSQL](docs/deploy.md#postgresql) | PostgreSQL 14+ | 需要独立管理后台和评论服务的数据库权限，或有较多并发写入 |
 
-两个后台模式提供相同的编辑功能，默认数据库为 PostgreSQL。SQLite 的写入会排队，两个服务都能读写整个数据库文件。三种模式下，阅读已发布文章都无需实时查询数据库。
+各后台部署方式提供相同的编辑功能，默认数据库为 PostgreSQL。SQLite 的写入会排队，两个服务都能读写整个数据库文件。所有模式下，阅读已发布文章都无需实时查询数据库。
+
+## Docker 一键部署
+
+服务器安装 Docker Engine 和 Compose v2.24+，域名指向服务器，开放 TCP 80、443。在项目根目录执行，替换为你的域名。
+
+```bash
+bash deploy/compose.sh blog.example.com
+```
+
+脚本写入本机 `.env`，自动创建 PostgreSQL 库、生成凭据、构建博客并启动 Java 后台、评论和 Caddy。用下面的命令私下查看随机后台地址、密码和手机验证器密钥。
+
+```bash
+docker compose run --rm --no-deps init cat /keys/login
+```
+
+首次安装只想本机试用时，直接运行 `docker compose up -d --build --wait`，打开 http://localhost:8080 。默认只绑定本机。首次后台文章列表为空，发布后才会出现在前台。详见 [Docker 部署、Grok 直推和备份](docs/docker.md)。
 
 ## 本地预览
 

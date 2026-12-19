@@ -1,0 +1,103 @@
+x-app: &app
+  image: ${COMPOSE_PROJECT_NAME}-blog:local
+  pull_policy: never
+
+services:
+  init:
+    <<: *app
+    build: .
+    user: "0:0"
+    command: ["node", "deploy/docker/setup.mjs"]
+    environment:
+      BLOG_DOMAIN: ${BLOG_DOMAIN:-localhost}
+      BLOG_INGEST: ${BLOG_INGEST:-false}
+    volumes:
+      - keys:/keys
+      - dbconfig:/dbconfig
+      - adminconfig:/adminconfig
+      - commentsconfig:/commentsconfig
+      - webconfig:/webconfig
+      - site:/srv/blog
+
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    depends_on:
+      init: {condition: service_completed_successfully}
+    environment:
+      POSTGRES_PASSWORD_FILE: /docker-entrypoint-initdb.d/password
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - dbconfig:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d blog && psql -U postgres -d blog -Atc 'select count(*) from blog.post' >/dev/null"]
+      interval: 5s
+      timeout: 4s
+      retries: 24
+
+  web:
+    image: caddy:2.11-alpine
+    restart: unless-stopped
+    depends_on:
+      init: {condition: service_completed_successfully}
+    command: ["caddy", "run", "--config", "/webconfig/Caddyfile", "--adapter", "caddyfile"]
+    environment:
+      BLOG_DOMAIN: ${BLOG_DOMAIN:-localhost}
+    ports:
+      - "${BLOG_HTTP:-127.0.0.1:8080}:80"
+      - "${BLOG_HTTPS:-127.0.0.1:8443}:443"
+    volumes:
+      - webconfig:/webconfig:ro
+      - site:/srv/blog:ro
+      - certificates:/data
+
+  admin:
+    <<: *app
+    restart: unless-stopped
+    network_mode: service:web
+    depends_on:
+      db: {condition: service_healthy}
+      web: {condition: service_started, restart: true}
+    environment:
+      BLOG_INGEST: ${BLOG_INGEST:-false}
+      BLOG_DOMAIN: ${BLOG_DOMAIN:-localhost}
+    command: ["bash", "deploy/docker/admin.sh"]
+    volumes:
+      - adminconfig:/settings:ro
+      - site:/srv/blog
+    healthcheck:
+      test: ["CMD", "bash", "-c", "test -s /srv/blog/live/index.html && echo > /dev/tcp/127.0.0.1/8788"]
+      interval: 5s
+      timeout: 3s
+      start_period: 5m
+      retries: 30
+
+  comments:
+    <<: *app
+    restart: unless-stopped
+    network_mode: service:web
+    depends_on:
+      db: {condition: service_healthy}
+      admin: {condition: service_healthy}
+      web: {condition: service_started, restart: true}
+    environment:
+      BLOG_DOMAIN: ${BLOG_DOMAIN:-localhost}
+    command: ["java", "-jar", "/opt/blog.jar", "comments", "--config", "/settings/service.properties"]
+    volumes:
+      - commentsconfig:/settings:ro
+      - site:/srv/blog:ro
+    healthcheck:
+      test: ["CMD", "bash", "-c", "echo > /dev/tcp/127.0.0.1/8787"]
+      interval: 5s
+      timeout: 3s
+      retries: 24
+
+volumes:
+  keys:
+  dbconfig:
+  adminconfig:
+  commentsconfig:
+  webconfig:
+  site:
+  pgdata:
+  certificates:

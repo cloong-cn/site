@@ -11,7 +11,7 @@ const content = JSON.parse(readFileSync(fromServer && existsSync(fromServer) ? f
 export default {
   // 正式域名（RSS、sitemap、分享卡片会用到），不要以 / 结尾，比如 'https://example.com'。
   // 还没有域名时先空着：页面照常生成，只是这些地方会是相对地址，构建时会提醒你
-  url: '',
+  url: process.env.BLOG_ORIGIN || '',
 
   // 博客首页的「此刻」显示你这边的时间、日出日落以及和访客的时差。只用时区估算位置。
   // timeZone 用 IANA 名称（比如 'Asia/Shanghai'），city 是卡片上显示的名字。把 timeZone 留空可隐藏时钟，保留近况。
