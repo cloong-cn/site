@@ -48,7 +48,7 @@ final class Admin implements HttpHandler {
 
   private final AdminConfig cfg;
   private final String base;
-  private final Pg.Pool db;
+  private final Db.Pool db;
   private final Store store;
   private final Albums albums;
   private final Site site;
@@ -59,7 +59,7 @@ final class Admin implements HttpHandler {
   private volatile long lastTotpStep = -1;
   private final String salt = Guard.randomToken(16); /* for the in-memory failure counters only */
 
-  Admin(AdminConfig cfg, Pg.Pool db, Store store, Site site, Jobs jobs) {
+  Admin(AdminConfig cfg, Db.Pool db, Store store, Site site, Jobs jobs) {
     this.cfg = cfg;
     this.base = cfg.path + "/api";
     this.db = db;
@@ -86,10 +86,10 @@ final class Admin implements HttpHandler {
       route(x, route, method, token);
     } catch (Http.Fail f) {
       Http.fail(x, f.status, f.code, f.getMessage());
-    } catch (Pg.Unavailable e) {
+    } catch (Db.Unavailable e) {
       Log.warn("database unavailable: %s", e.getMessage());
       Http.fail(x, 503, "unavailable", "数据库暂时连不上");
-    } catch (Pg.PgError e) {
+    } catch (Db.Failure e) {
       Log.warn("database error %s", e.getMessage());
       Http.fail(x, 500, "server", "数据库出错了");
     } catch (IOException e) {
@@ -521,7 +521,7 @@ final class Admin implements HttpHandler {
     Map<String, Object> out = db.with(c -> {
       Map<String, Object> m = new LinkedHashMap<>();
       List<Map<String, Object>> hits = new ArrayList<>();
-      for (Map<String, String> r : c.query("SELECT id, ip, kind, method, path, user_agent, username, (extract(epoch FROM at) * 1000)::bigint AS at"
+      for (Map<String, String> r : c.query("SELECT id, ip, kind, method, path, user_agent, username, " + db.ms("at") + " AS at"
           + " FROM trap_hit ORDER BY id DESC LIMIT 200").maps()) {
         Map<String, Object> h = new LinkedHashMap<>();
         h.put("id", Long.parseLong(r.get("id")));
@@ -534,8 +534,8 @@ final class Admin implements HttpHandler {
         hits.add(h);
       }
       m.put("hits", hits);
-      Pg.Rows s = c.query("SELECT count(*) FILTER (WHERE at > now() - interval '24 hours') AS day,"
-          + " count(*) FILTER (WHERE kind = 'login' AND at > now() - interval '24 hours') AS logins, count(*) AS total FROM trap_hit");
+      Db.Rows s = c.query("SELECT count(*) FILTER (WHERE at > " + db.ago(86400) + ") AS day,"
+          + " count(*) FILTER (WHERE kind = 'login' AND at > " + db.ago(86400) + ") AS logins, count(*) AS total FROM trap_hit");
       m.put("day", Long.parseLong(s.get(0, "day")));
       m.put("logins", Long.parseLong(s.get(0, "logins")));
       m.put("total", Long.parseLong(s.get(0, "total")));
@@ -560,11 +560,11 @@ final class Admin implements HttpHandler {
       default -> "pending";
     };
     long before = parseLong(q.get("before"));
-    Pg.Rows r = db.with(conn -> conn.query(
+    Db.Rows r = db.with(conn -> conn.query(
         "SELECT c.id, c.post, c.parent_id, c.author_name, c.email, c.website, c.content, c.status, c.is_owner, c.ip_hash, c.user_agent,"
-            + " (extract(epoch FROM c.created_at) * 1000)::bigint AS at, p.author_name AS parent_name"
+            + " " + db.ms("c.created_at") + " AS at, p.author_name AS parent_name"
             + " FROM comment c LEFT JOIN comment p ON p.id = c.parent_id"
-            + " WHERE ($1 = 'all' OR c.status = $1) AND ($2::bigint = 0 OR c.id < $2::bigint)"
+            + " WHERE ($1 = 'all' OR c.status = $1) AND (CAST($2 AS bigint) = 0 OR c.id < CAST($2 AS bigint))"
             + " ORDER BY c.id DESC LIMIT 50",
         status, before));
     List<Map<String, Object>> items = new ArrayList<>();
@@ -579,7 +579,7 @@ final class Admin implements HttpHandler {
       m.put("url", row.get("website"));
       m.put("content", row.get("content"));
       m.put("status", row.get("status"));
-      m.put("owner", "t".equals(row.get("is_owner")));
+      m.put("owner", Db.yes(row.get("is_owner")));
       m.put("ip", row.get("ip_hash"));
       m.put("agent", row.get("user_agent"));
       m.put("at", Long.parseLong(row.get("at")));
@@ -591,7 +591,7 @@ final class Admin implements HttpHandler {
   private void approve(HttpExchange x) throws IOException {
     long id = number(Http.jsonBody(x), "id");
     String p = db.with(conn -> {
-      Pg.Rows r = conn.query("UPDATE comment SET status = 'approved', approved_at = now() WHERE id = $1 AND status = 'pending' RETURNING post", id);
+      Db.Rows r = conn.query("UPDATE comment SET status = 'approved', approved_at = " + db.now() + " WHERE id = $1 AND status = 'pending' RETURNING post", id);
       return r.size() == 0 ? null : r.get(0, "post");
     });
     if (p == null) throw new Http.Fail(404, "not_found", "这条评论不存在或已经通过");
@@ -603,7 +603,7 @@ final class Admin implements HttpHandler {
   private void deleteComment(HttpExchange x) throws IOException {
     long id = number(Http.jsonBody(x), "id");
     String p = db.with(conn -> {
-      Pg.Rows r = conn.query("DELETE FROM comment WHERE id = $1 RETURNING post", id);
+      Db.Rows r = conn.query("DELETE FROM comment WHERE id = $1 RETURNING post", id);
       return r.size() == 0 ? null : r.get(0, "post");
     });
     if (p == null) throw new Http.Fail(404, "not_found", "这条评论不存在");
@@ -619,15 +619,15 @@ final class Admin implements HttpHandler {
     if (content.isEmpty()) throw new Http.Fail(400, "content", "请填写回复内容");
     String[] post = new String[1];
     long newId = db.tx(conn -> {
-      Pg.Rows p = conn.query("SELECT post, parent_id, status FROM comment WHERE id = $1", id);
+      Db.Rows p = conn.query("SELECT post, parent_id, status FROM comment WHERE id = $1", id);
       if (p.size() == 0) throw new Http.Fail(404, "not_found", "这条评论不存在");
       if ("pending".equals(p.get(0, "status"))) { /* answering a comment approves it */
-        conn.query("UPDATE comment SET status = 'approved', approved_at = now() WHERE id = $1", id);
+        conn.query("UPDATE comment SET status = 'approved', approved_at = " + db.now() + " WHERE id = $1", id);
       }
       String top = p.get(0, "parent_id");
       post[0] = p.get(0, "post");
-      Pg.Rows r = conn.query(
-          "INSERT INTO comment (post, parent_id, author_name, content, status, is_owner, approved_at) VALUES ($1, $2, $3, $4, 'approved', true, now()) RETURNING id",
+      Db.Rows r = conn.query(
+          "INSERT INTO comment (post, parent_id, author_name, content, status, is_owner, approved_at) VALUES ($1, $2, $3, $4, 'approved', true, " + db.now() + ") RETURNING id",
           post[0], top != null ? Long.parseLong(top) : id, cfg.ownerName, content);
       return Long.parseLong(r.get(0, "id"));
     });

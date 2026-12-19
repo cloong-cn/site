@@ -14,6 +14,22 @@ npm run dev        # 打开 http://localhost:4321 ，改任何文件都会自动
 不要直接双击打开 `dist/index.html`：页面里的资源用的是网站根目录的路径（`/assets/...`），
 用 `file://` 打开会找不到样式和脚本。本地看效果用 `npm run dev`，看正式版用 `npm run preview`。
 
+## 选择写作方式
+
+| 方式 | 文章来源 | 适用场景 |
+| --- | --- | --- |
+| 纯静态 | `content/blog/*.md` | 用本地编辑器或思源导出的 Markdown 写作，直接托管静态文件 |
+| Java 后台 + SQLite | 单机数据库文件 | 希望在线编辑、从思源 API 读取文章、管理评论，尽量少装服务 |
+| Java 后台 + PostgreSQL（默认） | PostgreSQL 14+ | 已有部署，或需要对评论服务和后台分开授权 |
+
+**纯静态**只需要 Node.js。运行 `npm run build:static`，把生成的 `dist/` 部署到静态主机即可。
+这个命令会跳过后台、假登录页、评论区及相应的 JS 和后台样式。线上没有 Java 服务或数据库也能阅读。
+正式构建会排除草稿。要长期使用这一模式，也可以在 `site.config.mjs` 里把 `admin.enabled` 和 `comments.enabled` 都设为 `false`。
+从带后台的版本切换时，记得清理托管端遗留的后台文件和反向代理规则。切换构建方式不会自动导出数据库里的文章。
+
+使用后台时，按下文「第一次部署」配置。SQLite 的安装步骤见[单机 SQLite](#单机-sqlite)，思源用户见[从思源读取文档](#从思源读取文档)。
+切换数据库连接不会迁移数据。备份原库和图片后，可用后台导出、导入文章 ZIP 转移内容，评论和历史版本需另行迁移。
+
 ## 换成你自己的内容
 
 - **`content/site.json`**：主页上的文字——名字、简介、社交链接、作品、自托管服务、关于我。上线后也可以在后台的「主页」里改。
@@ -25,11 +41,11 @@ npm run dev        # 打开 http://localhost:4321 ，改任何文件都会自动
 
 ## 写文章
 
-上线后在后台里写（见「评论和后台」）：文章存在服务器的 PostgreSQL 里，点「发布」生成静态页面。
+启用后台后，文章存在服务器的 PostgreSQL 或 SQLite 里，点「发布」生成静态页面。
 这一节讲的 Markdown 写法在后台里一样适用；后台也能导入、导出这种格式的 `.md` 文件。
 
 本地预览（`npm run dev`）读的是 `content/blog/` 里的 `.md` 文件，文件名就是网址：`spring-tips.md` → `/blog/spring-tips/`。
-仓库里的这几篇是示例，开源给别人看用的；服务器上的网站只显示数据库里的文章，不会出现它们。
+仓库里的这几篇是示例，开源给别人看用的；使用后台部署脚本时，网站只显示从数据库发布的文章。
 
 ```markdown
 ---
@@ -279,7 +295,7 @@ npm run build      # 生成 dist/
 npm run preview    # 用生产文件在本地预览，和线上的压缩方式一致
 ```
 
-上线后的样子：网站、评论和后台都在你自己的服务器上。**文章在后台写、存在数据库里；代码在电脑上改、git push 上去。**
+下面以 PostgreSQL 后台部署为例。文章、历史版本和评论存入数据库，发布后访客直接读取静态页面。
 
 ```
               ┌────────── 你在后台写 ──────────┐
@@ -298,6 +314,49 @@ npm run preview    # 用生产文件在本地预览，和线上的压缩方式�
 - `git push` 代码：服务器检出新代码，用同一个脚本重新构建，文章用的是上一次发布的那一份（`/srv/blog/content`），不会被冲掉。
 - 访客看到的始终是构建好的静态页面：速度和纯静态网站一样，数据库或 Java 服务停了，文章照样能看。
   只有评论会经过评论服务，它的数据库账号只能读公开的评论、加新评论。
+
+### 单机 SQLite
+
+适用于同一台机器、同一块本地磁盘上的两个 Java 服务。SQLite 使用 WAL，写入会串行执行。
+**权限差异**很重要。两个服务必须都能读写同一份文件，评论服务进程也就能访问文章草稿、作者数据和历史记录。
+如果需要让公网评论服务只能操作特定的表和列，建议保留 PostgreSQL。数据库目录应放在网站公开目录之外，避免放到网盘或网络文件系统。
+
+按「第一次部署」完成第 1、2 步后，用以下步骤替代第 3 步的 PostgreSQL 操作。命令按 Debian / Ubuntu 编写。
+
+```bash
+cd /srv/blog/src/server
+sudo apt install curl acl python3
+sudo -u blog sh sqlite-driver.sh
+sudo install -m 644 build/sqlite-jdbc.jar /opt/blog/sqlite-jdbc.jar
+
+sudo groupadd --system blog-db
+sudo usermod -aG blog-db blog
+sudo usermod -aG blog-db blog-comments
+sudo install -d -o root -g blog-db -m 2770 /var/lib/blog-db
+sudo setfacl -d -m u::rwx,g::rwx,o::--- /var/lib/blog-db
+# 首次部署时用后台账号创建空文件，已有文件不会被覆盖
+sudo -u blog sh -C -c 'umask 007 && : > /var/lib/blog-db/blog.sqlite'
+for service in blog-admin blog-comments; do
+  sudo install -D -m 644 sqlite.conf "/etc/systemd/system/$service.service.d/sqlite.conf"
+done
+sudo systemctl daemon-reload
+```
+
+`sqlite-driver.sh` 下载指定版本的 Xerial SQLite JDBC 并校验 SHA-256。驱动和 `blog-server.jar` 放在同一目录，启动命令保持不变。
+在第 4 步将 `admin.properties` 和 `comments.properties` 中的数据库配置都换成下面两行，其他登录、站点地址、限流等配置照常填写。
+
+```properties
+db.engine=sqlite
+db.file=/var/lib/blog-db/blog.sqlite
+```
+
+先运行第 4 步的两条 `check` 命令。连接空文件时会初始化表结构，已有其他应用数据的文件会被拒绝。
+如果以前安装过服务，安装好配置后重启两个服务，使新用户组和沙箱权限生效。
+本机试用时，用同一系统账号启动两个服务，可以直接选择自己可写的私有目录，跳过用户组和 systemd 设置。
+
+**SQLite 备份**需要在 `/etc/blog/backup.conf` 中加入 `BACKUP_SQLITE=/var/lib/blog-db/blog.sqlite`，再按「备份」安装最新版脚本。
+脚本使用 Python 标准库的 SQLite 在线备份功能，包含已提交到 WAL 的数据。恢复时先停止两个服务，将原文件和同名 `-wal`、`-shm` 一起移到安全位置。
+把 `.sqlite` 快照复制到 `db.file`，设置属主和组为 `blog:blog-db`，权限为 `660`。恢复图片目录，重启服务，再从后台重新发布全部。
 
 ### 服务器要准备什么
 
@@ -319,7 +378,7 @@ Ubuntu 22.04 / 24.04 或 Debian 12 都行，2 核 4G 绰绰有余。实测（2 �
   **不要用 nvm**：推送和后台发布时读不到 nvm 装的 node。装好后 `node -v` 确认。
 - **git**：`sudo apt install git`
 - **JDK 21**：评论和后台服务用，`sudo apt install openjdk-21-jdk-headless`，装好后 `javac -version` 确认。
-- **PostgreSQL**：14 或更新。下面会建一个独立的库。
+- **数据库**可选 PostgreSQL 14 或更新版本，也可以按上文使用 SQLite。
 
 **端口**：云服务商的安全组和服务器自己的防火墙里，只放行 TCP 22、80、443（用 Caddy 再加 UDP 443，浏览器就能用 HTTP/3）。
 
@@ -370,7 +429,7 @@ git push server main
 推送时你会在终端里看到服务器上的每一步：检出代码 → 装依赖（只有 `package.json` 变了才装）→ 构建 → 上线 → 编译评论和后台服务（只有 `server/` 变了才编译）。
 这时网站已经能打开了，只是还没有文章。
 
-**3. 数据库**
+**3. PostgreSQL 建库**（SQLite 用户按上文「单机 SQLite」操作）
 
 ```bash
 cd /srv/blog/src/server
@@ -513,7 +572,7 @@ sudo bash /srv/blog/src/deploy/check.sh
 分三层：
 
 1. **防手滑**：每次发布、每次保存（写作中 10 分钟一个）都是一个历史版本，编辑器里随时恢复；删掉的文章在回收站留 30 天。
-2. **服务器上每天自动备份**：凌晨 4 点左右 `pg_dump` 整个数据库，图片目录同步一份，放在 `/srv/blog/backups`。
+2. **服务器上每天自动备份**：凌晨 4 点左右备份整个数据库（PostgreSQL 用 `pg_dump`，SQLite 用在线快照），图片目录同步一份，放在 `/srv/blog/backups`。
    保留最近 14 份，另外每个月留第一份、留 12 个月。
 3. **服务器以外再存一份**（防硬盘坏、服务器被入侵、云厂商出问题）：后台「发布」页一键下载最新备份（数据库 + 图片一个 zip），
    超过 30 天没下载，后台顶部会提醒。也可以让服务器每天自动传到对象存储（见下面）。
@@ -531,12 +590,12 @@ sudo systemctl start blog-backup && journalctl -u blog-backup -n 20     # 现在
 Cloudflare R2、Backblaze B2 都行），**再套一层 rclone 的 `crypt` 加密远程**，这样存储商也看不到内容。然后：
 
 ```bash
-echo 'RCLONE_REMOTE=你的加密远程名:blog' | sudo tee /etc/blog/backup.conf
+echo 'RCLONE_REMOTE=你的加密远程名:blog' | sudo tee -a /etc/blog/backup.conf
 ```
 
 之后每天备份完会自动上传，后台显示上次上传的时间。
 
-**恢复**（新服务器先按「第一次部署」做到第 3 步）：
+**PostgreSQL 恢复**（新服务器先按「第一次部署」做到第 3 步）：
 
 ```bash
 sudo -u postgres pg_restore --clean --if-exists -d blog blog-<时间>.dump
@@ -588,6 +647,18 @@ sudo -u postgres dropdb blog_drill
   已经传过的图片点工具栏的「从图片库选」，点一张就插到光标处。
 - 输入 `[[` 会提示文章（双链），标签框会提示用过的标签；摘要以外的设置（分享图、系列、更新日期、评论、置顶）收在「更多设置」里。
 
+#### 从思源读取文档
+
+1. 在写作电脑上运行思源，复制文档 ID 或 `siyuan://blocks/…` 文档链接。
+2. 后台打开「文章 → 新文章」或一篇已保存的文章，选择「更多 → 从思源读取」。输入链接和 API 令牌，点击「读取并预览」。
+3. 核对标题、Markdown 和图片数量再确认。读到的 `assets/` 图片会逐张上传并替换地址。图片读取失败时保留原文，已上传的图片可能留在图片库。
+4. 编辑器保存草稿。检查预览后再手动发布。再次打开这篇文章时会自动填入关联的文档 ID。更新会替换正文，保留网址、标题、标签和其他文章设置。已设定时发布的文章要先取消定时。
+
+这是从思源到博客的单向手动读取，后台编辑不会写回笔记。浏览器直接请求本机 `http://127.0.0.1:6806` 的
+`/api/export/exportMdContent` 和 `/api/file/getFile`，令牌只用于此次操作，网站后台只收到确认后的内容、文档 ID 和上传图片。
+请只在自己信任的后台页面使用令牌。浏览器可能要求本地网络授权。若思源没有运行、浏览器阻止跨域访问，或需要批量导入，可用下方的 Markdown ZIP 方式。
+思源的块引用和动态查询无法在静态页面上实时运行，发布前请检查导出的效果。
+
 **从思源笔记、网页、Word 复制**
 
 - 从思源复制过来的内容：去掉思源特有的块属性（`{: id=…}`）、块引用、`siyuan://` 链接，`==高亮==` 照样能用（网站也支持）。
@@ -627,6 +698,8 @@ sudo -u postgres dropdb blog_drill
 
 ### 安全措施
 
+下表的数据库角色和服务沙箱权限适用于默认 PostgreSQL 部署。SQLite 的权限差异见[单机 SQLite](#单机-sqlite)。
+
 评论、假后台和后台是这个网站仅有的接收外部输入的地方，下面这些都做了，并且实际攻击测试过：
 
 | 风险 | 怎么防的 |
@@ -648,15 +721,15 @@ sudo -u postgres dropdb blog_drill
 | 访客隐私 | 评论访客的 IP 只存加盐摘要（用来限流和识别刷屏），不存原始 IP；邮箱不公开 |
 | 数据丢失 | 历史版本、回收站、每天自动备份、服务器以外的副本（见「备份」） |
 
-评论和后台服务（`server/`）是 Java 21 写的，**不依赖任何第三方库**（连数据库驱动都是自己实现的），所以不存在“某个依赖爆出漏洞”的问题。
-前端构建只用了 marked、highlight.js、sharp 和 subset-font 四个包（都只在构建时运行，访客的浏览器不会下载），偶尔在电脑上 `npm audit` 看一眼就行。
+评论和后台服务（`server/`）使用 Java 21。PostgreSQL 使用项目内置客户端，SQLite 需要单独安装 JDBC 驱动。
+升级依赖时记得检查驱动版本和前端构建依赖。
 
 ### 在自己电脑上试
 
 `npm run dev` 会把 `/api/comments` 转给本机 8787 端口上的评论服务，后台页面在 `/_admin/`，它的接口 `/_admin/api/` 转给本机 8788
 （地址可以用环境变量 `COMMENTS_API`、`ADMIN_API`、`ADMIN_PATH` 改）；没有运行这两个服务时，评论区会提示没连上、后台会提示连不上，不影响别的。
 
-两个服务在本机跑起来需要 PostgreSQL 和 JDK 21：按上面第 3 步建库（Mac 上用 Homebrew 装的 PostgreSQL，管理员就是你自己，
+本机使用 PostgreSQL 时需要 JDK 21 和 PostgreSQL。按上面第 3 步建库（Mac 上用 Homebrew 装的 PostgreSQL，管理员就是你自己，
 把 `sudo -u postgres psql` 换成 `psql -d postgres`），然后
 
 ```bash
@@ -679,6 +752,20 @@ npm run dev:admin    # 打开 http://localhost:4321/_admin/
 保存、发布、定时发布（这里每 10 秒看一次）、审核评论、图片库都能用，但改动只在内存里：不会写回你的文件，也不会真的构建网站，
 重启就恢复原样（试着上传的图片放在系统的临时文件夹里）。
 导入、导出和下载备份要真正的后台服务。页面左下角有一个橙色的「本地预览」标记，免得和线上后台搞混。
+
+### 回归测试
+
+在仓库根目录运行以下命令。存储测试使用临时 SQLite 文件，覆盖草稿、定时发布、版本冲突、事务回滚、图集和回收站。
+
+```bash
+node --test test/siyuan.test.mjs
+sh server/build.sh
+sh server/sqlite-driver.sh
+javac -encoding UTF-8 -cp server/build/blog-server.jar -d server/build/test server/test/StorageTest.java
+java -ea -cp server/build/blog-server.jar:server/build/test blog.server.StorageTest
+```
+
+要用相同测试检查 PostgreSQL，可在最后一条命令末尾加上**专用空测试库**的配置文件路径。该库须已用 `server/schema.sql` 建表，测试会写入数据。
 
 ## 加载速度
 
@@ -773,7 +860,7 @@ scripts/               build.mjs 构建 · highlight.mjs 代码高亮 · media.m
 tools/tz_coords.py     生成时区 → 城市坐标表（src/data/tz.json）
 deploy/                nginx.conf / Caddyfile · post-receive（git push 部署代码）· build-site.sh（构建并上线，推送和后台发布共用）
                        backup.sh + blog-backup.service/.timer（每天备份）· check.sh（上线前自检）
-server/                评论和后台服务（Java 21，无第三方依赖）：src/ 源码 · schema.sql 建库 · build.sh 编译
+server/                评论和后台服务（Java 21）· src/ 源码 · schema.sql / sqlite.sql 建库 · build.sh 编译
                        *.example.properties 配置模板 · *.service systemd 服务
 content/site.json      主页上的文字：本地预览和服务器上第一次的起点（之后在后台「主页」里改，存在数据库里）
 ```

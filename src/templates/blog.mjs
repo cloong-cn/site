@@ -474,6 +474,7 @@ export function adminPage(cfg, ctx) {
 <details class="ed-more" data-ed-more>
 <summary class="btn btn-ghost ed-btn" aria-label="更多操作">更多</summary>
 <div class="ed-menu" role="menu">
+<button type="button" role="menuitem" data-sy-open>从思源读取…</button>
 <button type="button" role="menuitem" data-ed-schedule>定时发布…</button>
 <button type="button" role="menuitem" data-ed-history>历史版本</button>
 <button type="button" role="menuitem" data-ed-export>导出这篇（Markdown）</button>
@@ -662,6 +663,18 @@ ${field('slug', '网址（/gallery/ 后面那段）', 'maxlength="80" spellcheck
 </section>
 
 <p class="admin-offline" data-view="offline" hidden></p>
+<dialog class="media-picker sy-dialog" data-sy-dialog aria-labelledby="sy-heading">
+<div class="mp-head"><h2 class="mp-title" id="sy-heading">从思源读取</h2><button type="button" class="cm-link" data-sy-close>关闭</button></div>
+<div class="sy-fields">
+<p class="sy-help">请在这台电脑上打开思源。浏览器直连本机 6806 端口，API 令牌仅用于本次读取。</p>
+<label class="cm-field"><input data-sy-id autocomplete="off" spellcheck="false" placeholder=" " autofocus><span class="cm-label">文档 ID 或思源文档链接</span></label>
+<label class="cm-field"><input type="password" data-sy-token autocomplete="off" placeholder=" "><span class="cm-label">API 令牌（思源设置 → 关于）</span></label>
+<div data-sy-preview hidden><h3></h3><pre></pre></div>
+<p class="sy-help" role="status" data-sy-status></p>
+<button class="btn btn-primary" type="button" data-sy-read>读取并预览</button>
+<button class="btn btn-primary" type="button" data-sy-apply hidden>写入草稿</button>
+</div>
+</dialog>
 <dialog class="media-picker" data-media-picker aria-label="从图片库选择">
 <div class="mp-head"><h2 class="mp-title">从图片库选择</h2><span class="mp-hint">点一张插入到光标处</span><button class="cm-link" type="button" data-mp-close>关闭</button></div>
 <div class="media-grid is-picker" data-mp-grid></div>

@@ -9,7 +9,7 @@ import java.util.Set;
 final class CommentsConfig {
   final String listenHost;
   final int listenPort;
-  final Pg.Settings db;
+  final Db.Settings db;
   final int dbPool;
   final Set<String> origins;
   final String siteUrl;

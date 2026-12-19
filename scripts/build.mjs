@@ -42,6 +42,10 @@ function pkgDir(name) {
 }
 
 const cfg = (await import(pathToFileURL(path.join(root, 'site.config.mjs')).href)).default;
+if (args.has('--static')) {
+  cfg.admin = { enabled: false };
+  cfg.comments = { enabled: false };
+}
 cfg.url = String(cfg.url || '').replace(/\/+$/, '');
 
 /* ---------------------------------------------------------------- content */
@@ -540,6 +544,27 @@ function stripJsComments(js) {
   return js.replace(/\/\*[\s\S]*?\*\//g, '').replace(/[ \t]+$/gm, '').replace(/\n{2,}/g, '\n');
 }
 
+async function buildAdminAssets(bundle, kdir) {
+  await emit('site-admin.js', await bundle('theme.js', 'theme-icon.js', 'siyuan.js', 'admin.js'));
+  /* the admin editor's preview turns Markdown into HTML in the browser with the same library the build uses */
+  await emit('admin-marked.js', await readFile(path.join(pkgDir('marked'), 'lib/marked.umd.js')));
+  await emit('admin-katex.js', await readFile(path.join(kdir, 'katex.min.js'))); /* and the formulas */
+  /* and colours code as the articles do: highlight.js (its core, and the languages scripts/highlight.mjs has names for)
+     with this site's own second pass, glued into one plain script. Each part keeps its own scope; the admin page loads
+     it only when the preview first shows a code block */
+  const hl = pkgDir('highlight.js');
+  const HL_LANGS = ['java', 'kotlin', 'groovy', 'gradle', 'scala', 'javascript', 'typescript', 'xml', 'css', 'scss', 'less', 'json', 'yaml', 'ini', 'properties', 'sql', 'bash', 'shell', 'powershell', 'python', 'go', 'rust', 'c', 'cpp', 'csharp', 'php', 'ruby', 'swift', 'dart', 'dockerfile', 'nginx', 'makefile', 'markdown', 'diff', 'http', 'graphql', 'lua', 'glsl', 'plaintext', 'objectivec'];
+  let hlJs = `(function () {\n'use strict';\nvar hljs = (function () {\nvar module = { exports: {} }, exports = module.exports;\n${await readFile(path.join(hl, 'lib/core.js'), 'utf8')}\nreturn module.exports;\n})();\n`;
+  for (const l of HL_LANGS) {
+    const src = await readFile(path.join(hl, 'es/languages', `${l}.js`), 'utf8');
+    if (!/export \{ \w+ as default \};/.test(src)) throw new Error(`highlight.js: ${l}.js is not shaped as expected`);
+    hlJs += `(function () {\n${src.replace(/export \{ (\w+) as default \};/, `hljs.registerLanguage('${l}', $1);`)}\n})();\n`;
+  }
+  hlJs += `window.SiteHighlight = (function () {\n${(await readFile(path.join(root, 'scripts/highlight.mjs'), 'utf8')).replace(/^import hljs from 'highlight\.js';$/m, '').replace(/^export /gm, '')}\nreturn { codeBlock: codeBlock };\n})();\n})();\n`;
+  await emit('admin-highlight.js', Buffer.from(hlJs));
+  await emit('admin.css', Buffer.from(minifyCss(await readFile(path.join(root, 'src/styles/admin.css'), 'utf8'))));
+}
+
 async function buildAssets() {
   let css = await interFaces(root, emit);
   await put(path.join(OUT, 'assets/fonts/OFL-Inter.txt'), await readFile(path.join(root, 'src/fonts/OFL-Inter.txt')));
@@ -574,28 +599,12 @@ async function buildAssets() {
     ['site-share.js', ['share.js']],
     ['site-comments.js', ['comments.js']],
   ]) {
+    if (name === 'site-comments.js' && !cfg.comments?.enabled) continue;
     const buf = await bundle(...parts);
     scriptText[name] = buf.toString();
     await emit(name, buf);
   }
-  await emit('site-admin.js', await bundle('theme.js', 'theme-icon.js', 'admin.js'));
-  /* the admin editor's preview turns Markdown into HTML in the browser with the same library the build uses */
-  await emit('admin-marked.js', await readFile(path.join(pkgDir('marked'), 'lib/marked.umd.js')));
-  await emit('admin-katex.js', await readFile(path.join(kdir, 'katex.min.js'))); /* and the formulas */
-  /* and colours code as the articles do: highlight.js (its core, and the languages scripts/highlight.mjs has names for)
-     with this site's own second pass, glued into one plain script. Each part keeps its own scope; the admin page loads
-     it only when the preview first shows a code block */
-  const hl = pkgDir('highlight.js');
-  const HL_LANGS = ['java', 'kotlin', 'groovy', 'gradle', 'scala', 'javascript', 'typescript', 'xml', 'css', 'scss', 'less', 'json', 'yaml', 'ini', 'properties', 'sql', 'bash', 'shell', 'powershell', 'python', 'go', 'rust', 'c', 'cpp', 'csharp', 'php', 'ruby', 'swift', 'dart', 'dockerfile', 'nginx', 'makefile', 'markdown', 'diff', 'http', 'graphql', 'lua', 'glsl', 'plaintext', 'objectivec'];
-  let hlJs = `(function () {\n'use strict';\nvar hljs = (function () {\nvar module = { exports: {} }, exports = module.exports;\n${await readFile(path.join(hl, 'lib/core.js'), 'utf8')}\nreturn module.exports;\n})();\n`;
-  for (const l of HL_LANGS) {
-    const src = await readFile(path.join(hl, 'es/languages', `${l}.js`), 'utf8');
-    if (!/export \{ \w+ as default \};/.test(src)) throw new Error(`highlight.js: ${l}.js is not shaped as expected`);
-    hlJs += `(function () {\n${src.replace(/export \{ (\w+) as default \};/, `hljs.registerLanguage('${l}', $1);`)}\n})();\n`;
-  }
-  hlJs += `window.SiteHighlight = (function () {\n${(await readFile(path.join(root, 'scripts/highlight.mjs'), 'utf8')).replace(/^import hljs from 'highlight\.js';$/m, '').replace(/^export /gm, '')}\nreturn { codeBlock: codeBlock };\n})();\n})();\n`;
-  await emit('admin-highlight.js', Buffer.from(hlJs));
-  await emit('admin.css', Buffer.from(minifyCss(await readFile(path.join(root, 'src/styles/admin.css'), 'utf8'))));
+  if (cfg.admin?.enabled) await buildAdminAssets(bundle, kdir);
 
   await emit('tz.json', await readFile(path.join(root, 'src/data/tz.json'))); /* city coordinates for the home and blog clocks */
 

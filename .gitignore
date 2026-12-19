@@ -7,3 +7,9 @@ dist/
 server/build/
 server/*.properties
 !server/*.example.properties
+
+# Local SQLite databases and WAL files
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*

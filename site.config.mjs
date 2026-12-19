@@ -21,7 +21,7 @@ export default {
   // 图集时间轴默认在屏幕哪一侧：'left' | 'right'。访客也可以在导航面板底部自己切换，会记在他的浏览器里
   navSide: 'left',
 
-  // 文章下面的评论区，评论存在你自己服务器的 PostgreSQL 里（服务在 server/，部署方法见 README「评论和后台」）。
+  // 文章下面的评论区，评论存在你自己服务器的 PostgreSQL 或 SQLite 里（服务在 server/，部署方法见 README「评论和后台」）。
   // 评论服务没运行时评论区自动隐藏，不会显示成坏掉的样子。不想要评论就把 enabled 改成 false；
   // 单篇文章不要评论，在它开头的 --- 里写 comments: false
   comments: {

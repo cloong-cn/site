@@ -36,7 +36,7 @@ final class Comments implements HttpHandler {
   private static final Pattern LINK = Pattern.compile("(?i)https?://|www\\.");
 
   private final CommentsConfig cfg;
-  private final Pg.Pool db;
+  private final Db.Pool db;
   private final Notifier notifier;
   private final Guard.Limiter limiter = new Guard.Limiter();
   private final Map<String, Cached> cache = new ConcurrentHashMap<>();
@@ -44,7 +44,7 @@ final class Comments implements HttpHandler {
 
   private record Cached(byte[] body, String etag, long at) {}
 
-  Comments(CommentsConfig cfg, Pg.Pool db, Notifier notifier) {
+  Comments(CommentsConfig cfg, Db.Pool db, Notifier notifier) {
     this.cfg = cfg;
     this.db = db;
     this.notifier = notifier;
@@ -67,10 +67,10 @@ final class Comments implements HttpHandler {
       }
     } catch (Http.Fail f) {
       Http.fail(x, f.status, f.code, f.getMessage());
-    } catch (Pg.Unavailable e) {
+    } catch (Db.Unavailable e) {
       Log.warn("database unavailable: %s", e.getMessage());
       Http.fail(x, 503, "unavailable", "评论服务暂时不可用，请稍后再试");
-    } catch (Pg.PgError e) {
+    } catch (Db.Failure e) {
       Log.warn("database error %s", e.state);
       Http.fail(x, 500, "server", "出了点问题，请稍后再试");
     } catch (IOException e) {
@@ -89,8 +89,8 @@ final class Comments implements HttpHandler {
     String post = post(Http.query(x).get("post"));
     Cached c = cache.get(post);
     if (c == null || System.currentTimeMillis() - c.at() > 30_000) {
-      Pg.Rows r = db.with(conn -> conn.query(
-          "SELECT id, parent_id, author_name, website, content, is_owner, (extract(epoch FROM created_at) * 1000)::bigint AS at"
+      Db.Rows r = db.with(conn -> conn.query(
+          "SELECT id, parent_id, author_name, website, content, is_owner, " + db.ms("created_at") + " AS at"
               + " FROM comment WHERE post = $1 AND status = 'approved' ORDER BY created_at, id LIMIT 2000",
           post));
       List<Map<String, Object>> items = new ArrayList<>();
@@ -101,7 +101,7 @@ final class Comments implements HttpHandler {
         m.put("name", row.get("author_name"));
         m.put("url", row.get("website"));
         m.put("content", row.get("content"));
-        m.put("owner", "t".equals(row.get("is_owner")));
+        m.put("owner", Db.yes(row.get("is_owner")));
         m.put("at", Long.parseLong(row.get("at")));
         items.add(m);
       }
@@ -149,20 +149,20 @@ final class Comments implements HttpHandler {
     long id = db.with(conn -> {
       Long parent = null;
       if (parentId > 0) {
-        Pg.Rows p = conn.query("SELECT post, status, parent_id FROM comment WHERE id = $1", parentId);
+        Db.Rows p = conn.query("SELECT post, status, parent_id FROM comment WHERE id = $1", parentId);
         if (p.size() == 0 || !post.equals(p.get(0, "post")) || !"approved".equals(p.get(0, "status"))) {
           throw new Http.Fail(400, "parent", "要回复的评论不存在");
         }
         String top = p.get(0, "parent_id"); /* replies stay one level deep: a reply to a reply joins the same thread */
         parent = top != null ? Long.parseLong(top) : parentId;
       }
-      if (conn.query("SELECT 1 FROM comment WHERE ip_hash = $1 AND content = $2 AND created_at > now() - interval '1 day' LIMIT 1", ipHash, content).size() > 0) {
+      if (conn.query("SELECT 1 FROM comment WHERE ip_hash = $1 AND content = $2 AND created_at > " + db.ago(86400) + " LIMIT 1", ipHash, content).size() > 0) {
         throw new Http.Fail(409, "duplicate", "这条评论已经提交过了");
       }
       if (Long.parseLong(conn.query("SELECT count(*) AS n FROM comment WHERE status = 'pending'").get(0, "n")) >= cfg.maxPending) {
         throw new Http.Fail(503, "busy", "待审核的评论太多了，请过一阵再来");
       }
-      Pg.Rows r = conn.query(
+      Db.Rows r = conn.query(
           "INSERT INTO comment (post, parent_id, author_name, email, website, content, ip_hash, user_agent) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id",
           post, parent, name, email.isEmpty() ? null : email, website, content, ipHash, agent);
       return Long.parseLong(r.get(0, "id"));

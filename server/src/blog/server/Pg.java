@@ -3,7 +3,9 @@ package blog.server;
 import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
 import java.io.ByteArrayOutputStream;
-import java.io.Closeable;
+import blog.server.Db.Rows;
+import blog.server.Db.Failure;
+import blog.server.Db.Unavailable;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.EOFException;
@@ -18,11 +20,6 @@ import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.ArrayBlockingQueue;
-import java.util.concurrent.BlockingQueue;
-import java.util.concurrent.Semaphore;
-import java.util.concurrent.TimeUnit;
-import java.util.function.Function;
 
 /**
  * A small PostgreSQL client that speaks the wire protocol (version 3) directly, so the service needs no driver.
@@ -33,65 +30,17 @@ import java.util.function.Function;
 final class Pg {
   private Pg() {}
 
-  /** An error reported by the server (SQLSTATE in {@link #state}); the connection is still usable afterwards. */
-  static final class PgError extends RuntimeException {
-    private static final long serialVersionUID = 1L;
-    final String state;
-
-    PgError(String state, String message) {
-      super(state + ": " + message);
-      this.state = state;
-    }
+  record Settings(String host, int port, String database, String user, String password) implements Db.Settings {
+    public String label() { return user + "@" + host + ":" + port + "/" + database; }
+    public Db.Conn open() throws IOException { return new Conn(this); }
   }
-
-  /** The database could not be reached, or the pool is exhausted: the caller answers 503. */
-  static final class Unavailable extends RuntimeException {
-    private static final long serialVersionUID = 1L;
-
-    Unavailable(String message, Throwable cause) { super(message, cause); }
-  }
-
-  /** Query result: column names and rows of text values (null for SQL NULL). */
-  static final class Rows {
-    final List<String> columns;
-    final List<String[]> data;
-    final String tag;
-
-    Rows(List<String> columns, List<String[]> data, String tag) {
-      this.columns = columns;
-      this.data = data;
-      this.tag = tag;
-    }
-
-    int size() { return data.size(); }
-
-    String get(int row, String column) {
-      int i = columns.indexOf(column);
-      if (i < 0) throw new IllegalArgumentException("no column " + column);
-      return data.get(row)[i];
-    }
-
-    List<Map<String, String>> maps() {
-      List<Map<String, String>> out = new ArrayList<>();
-      for (String[] r : data) {
-        Map<String, String> m = new HashMap<>();
-        for (int i = 0; i < columns.size(); i++) m.put(columns.get(i), r[i]);
-        out.add(m);
-      }
-      return out;
-    }
-  }
-
-  record Settings(String host, int port, String database, String user, String password) {}
 
   /* ------------------------------------------------------------------ connection */
 
-  static final class Conn implements Closeable {
+  static final class Conn extends Db.Conn {
     private final Socket socket;
     private final DataInputStream in;
     private final DataOutputStream out;
-    private boolean broken;
-    private long lastUsed = System.currentTimeMillis();
 
     Conn(Settings s) throws IOException {
       socket = new Socket();
@@ -166,6 +115,7 @@ final class Pg {
     }
 
     /** Runs one statement. $1, $2 … in the SQL take the params in order (null, String, Number, Boolean). */
+    @Override
     Rows query(String sql, Object... params) {
       if (broken) throw new IllegalStateException("connection is broken");
       try {
@@ -204,7 +154,7 @@ final class Pg {
         List<String> cols = List.of();
         List<String[]> rows = new ArrayList<>();
         String tag = "";
-        PgError err = null;
+        Failure err = null;
         while (true) {
           Msg m = read();
           switch (m.type) {
@@ -225,10 +175,6 @@ final class Pg {
         throw new Unavailable("database connection failed", e);
       }
     }
-
-    long idleMs() { return System.currentTimeMillis() - lastUsed; }
-
-    boolean broken() { return broken; }
 
     @Override
     public void close() {
@@ -321,7 +267,7 @@ final class Pg {
       return row;
     }
 
-    private static PgError error(Msg m) {
+    private static Failure error(Msg m) {
       String code = "?", message = "";
       int at = 0;
       while (at < m.body.length && m.body[at] != 0) {
@@ -333,7 +279,7 @@ final class Pg {
         if (field == 'M') message = v;
         at = end + 1;
       }
-      return new PgError(code, message);
+      return new Failure(code, message);
     }
 
     private static String md5Password(String user, String password, byte[] salt) {
@@ -396,95 +342,6 @@ final class Pg {
         if (eq == 1) m.put(part.substring(0, 1), part.substring(2));
       }
       return m;
-    }
-  }
-
-  /* ------------------------------------------------------------------ pool */
-
-  /** A handful of reusable connections. When all are busy for more than two seconds, callers get Unavailable. */
-  static final class Pool {
-    private final Settings settings;
-    private final BlockingQueue<Conn> idle;
-    private final Semaphore permits;
-
-    Pool(Settings settings, int size) {
-      this.settings = settings;
-      this.idle = new ArrayBlockingQueue<>(size);
-      this.permits = new Semaphore(size, true);
-    }
-
-    <T> T with(Function<Conn, T> work) {
-      try {
-        if (!permits.tryAcquire(2, TimeUnit.SECONDS)) throw new Unavailable("database busy", null);
-      } catch (InterruptedException e) {
-        Thread.currentThread().interrupt();
-        throw new Unavailable("interrupted", e);
-      }
-      try {
-        Conn c = idle.poll();
-        if (c != null && c.idleMs() > 300_000) { /* long-idle connections may have been dropped along the way */
-          c.close();
-          c = null;
-        }
-        if (c != null) {
-          try {
-            return runOn(c, work);
-          } catch (Unavailable e) {
-            /* a pooled connection had died (database restarted, network blip): one attempt on a fresh one */
-          }
-        }
-        return runOn(open(), work);
-      } finally {
-        permits.release();
-      }
-    }
-
-    /** Like with(), inside BEGIN … COMMIT: everything the work does happens, or none of it (any exception rolls back). */
-    <T> T tx(Function<Conn, T> work) {
-      return with(c -> {
-        c.query("BEGIN");
-        try {
-          T result = work.apply(c);
-          c.query("COMMIT");
-          return result;
-        } catch (RuntimeException e) {
-          if (!c.broken()) {
-            try {
-              c.query("ROLLBACK");
-            } catch (RuntimeException ignored) {
-              /* the connection is gone; it will not be reused */
-            }
-          }
-          throw e;
-        }
-      });
-    }
-
-    /** Runs the work, then returns the connection to the pool, or closes it if it broke. */
-    private <T> T runOn(Conn c, Function<Conn, T> work) {
-      try {
-        T result = work.apply(c);
-        idle.offer(c);
-        return result;
-      } catch (RuntimeException e) {
-        if (c.broken()) c.close(); else idle.offer(c);
-        throw e;
-      }
-    }
-
-    private Conn open() {
-      try {
-        return new Conn(settings);
-      } catch (IOException e) {
-        throw new Unavailable("cannot connect to the database: " + e.getMessage(), e);
-      } catch (PgError e) {
-        throw new Unavailable("database refused the connection: " + e.getMessage(), e);
-      }
-    }
-
-    void close() {
-      Conn c;
-      while ((c = idle.poll()) != null) c.close();
     }
   }
 }

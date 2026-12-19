@@ -25,11 +25,10 @@ final class Albums {
   private static final Pattern PHOTO = Pattern.compile("/media/(" + Images.PHOTO.pattern() + ")");
   private static final Pattern DAY = Pattern.compile("\\d{4}-\\d{2}-\\d{2}");
   private static final Pattern MONTH = Pattern.compile("\\d{4}-\\d{2}");
-  private static final String MS = "(extract(epoch FROM %s) * 1000)::bigint";
 
-  private final Pg.Pool db;
+  private final Db.Pool db;
 
-  Albums(Pg.Pool db) { this.db = db; }
+  Albums(Db.Pool db) { this.db = db; }
 
   /* ================================================================ what may be saved */
 
@@ -109,15 +108,15 @@ final class Albums {
 
   /** Every album, the latest changed first, without its photos. */
   List<Map<String, Object>> list() {
-    Pg.Rows r = db.with(c -> c.query("SELECT id, slug, draft, version, data->>'title' AS title, jsonb_array_length(data->'photos') AS photos,"
-        + " coalesce(nullif(data->>'cover', ''), data->'photos'->0->>'path') AS cover, " + MS.formatted("updated_at") + " AS updated"
+    Db.Rows r = db.with(c -> c.query("SELECT id, slug, draft, version, data->>'title' AS title, " + (db.sqlite ? "json_array_length" : "jsonb_array_length") + "(data->'photos') AS photos,"
+        + " coalesce(nullif(data->>'cover', ''), data->'photos'->0->>'path') AS cover, " + db.ms("updated_at") + " AS updated"
         + " FROM album ORDER BY updated_at DESC, id DESC"));
     List<Map<String, Object>> out = new ArrayList<>();
     for (Map<String, String> row : r.maps()) {
       Map<String, Object> m = new LinkedHashMap<>();
       m.put("id", Long.parseLong(row.get("id")));
       m.put("slug", row.get("slug"));
-      m.put("draft", "t".equals(row.get("draft")));
+      m.put("draft", Db.yes(row.get("draft")));
       m.put("version", Long.parseLong(row.get("version")));
       m.put("title", row.get("title"));
       m.put("photos", Long.parseLong(row.get("photos")));
@@ -129,12 +128,12 @@ final class Albums {
   }
 
   Map<String, Object> get(long id) {
-    Pg.Rows r = db.with(c -> c.query("SELECT id, slug, draft, version, data::text AS data FROM album WHERE id = $1", id));
+    Db.Rows r = db.with(c -> c.query("SELECT id, slug, draft, version, data FROM album WHERE id = $1", id));
     if (r.size() == 0) throw new Http.Fail(404, "not_found", "没有这个图集");
     Map<String, Object> m = new LinkedHashMap<>();
     m.put("id", id);
     m.put("slug", r.get(0, "slug"));
-    m.put("draft", "t".equals(r.get(0, "draft")));
+    m.put("draft", Db.yes(r.get(0, "draft")));
     m.put("version", Long.parseLong(r.get(0, "version")));
     m.put("data", Json.parseLarge(r.get(0, "data")));
     return m;
@@ -148,30 +147,30 @@ final class Albums {
     return db.tx(c -> {
       if (c.query("SELECT id FROM album WHERE slug = $1 AND id <> $2", slug, id).size() > 0) throw new Http.Fail(409, "slug", "已经有一个图集用了这个网址");
       if (id == 0) {
-        Pg.Rows r = c.query("INSERT INTO album (slug, data, draft) VALUES ($1, $2::jsonb, $3) RETURNING id", slug, json, draft);
+        Db.Rows r = c.query("INSERT INTO album (slug, data, draft) VALUES ($1, $2, $3) RETURNING id", slug, json, draft);
         return new Saved(Long.parseLong(r.get(0, "id")), 1, false);
       }
-      Pg.Rows cur = c.query("SELECT version, draft FROM album WHERE id = $1 FOR UPDATE", id);
+      Db.Rows cur = c.query("SELECT version, draft FROM album WHERE id = $1" + (db.sqlite ? "" : " FOR UPDATE"), id);
       if (cur.size() == 0) throw new Http.Fail(404, "not_found", "这个图集已经被删除了");
       if (Long.parseLong(cur.get(0, "version")) != version) throw new Http.Fail(409, "changed", "这个图集在别的窗口或设备上保存过了，刷新后再改");
-      c.query("UPDATE album SET slug = $1, data = $2::jsonb, draft = $3, version = version + 1, updated_at = now() WHERE id = $4", slug, json, draft, id);
-      return new Saved(id, version + 1, "f".equals(cur.get(0, "draft")));
+      c.query("UPDATE album SET slug = $1, data = $2, draft = $3, version = version + 1, updated_at = " + db.now() + " WHERE id = $4", slug, json, draft, id);
+      return new Saved(id, version + 1, !Db.yes(cur.get(0, "draft")));
     });
   }
 
   /** Deletes the album (its photos stay in media/ until the weekly sweep finds nothing uses them); true if the site showed it. */
   boolean delete(long id) {
     return db.with(c -> {
-      Pg.Rows r = c.query("DELETE FROM album WHERE id = $1 RETURNING draft", id);
+      Db.Rows r = c.query("DELETE FROM album WHERE id = $1 RETURNING draft", id);
       if (r.size() == 0) throw new Http.Fail(404, "not_found", "这个图集已经被删除了");
-      return "f".equals(r.get(0, "draft"));
+      return !Db.yes(r.get(0, "draft"));
     });
   }
 
   /** What goes on the site: every album that is not a draft, as scripts/gallery.mjs reads them from albums.json. */
   @SuppressWarnings("unchecked")
   List<Map<String, Object>> published() {
-    Pg.Rows r = db.with(c -> c.query("SELECT slug, data::text AS data FROM album WHERE NOT draft ORDER BY id"));
+    Db.Rows r = db.with(c -> c.query("SELECT slug, data FROM album WHERE NOT draft ORDER BY id"));
     List<Map<String, Object>> out = new ArrayList<>();
     for (Map<String, String> row : r.maps()) {
       Map<String, Object> m = new LinkedHashMap<>();

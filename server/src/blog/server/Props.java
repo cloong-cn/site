@@ -41,7 +41,15 @@ final class Props {
   }
 
   /** db.* — the password may also come from the environment variable BLOG_DB_PASSWORD. */
-  Pg.Settings db(String defaultUser) {
+  Db.Settings db(String defaultUser) {
+    String engine = str("db.engine", "postgres");
+    if ("sqlite".equals(engine)) {
+      Path file = Path.of(str("db.file", ""));
+      if (!file.isAbsolute() || file.getFileName() == null || file.toString().contains("?"))
+        problems.add("db.file 要填写 SQLite 数据库文件的绝对路径，不能包含问号");
+      return new Sqlite.Settings(file);
+    }
+    if (!"postgres".equals(engine)) problems.add("db.engine 只能填 postgres 或 sqlite");
     String password = System.getenv().getOrDefault("BLOG_DB_PASSWORD", p.getProperty("db.password", ""));
     if (password.isEmpty()) problems.add("db.password 没有填写");
     return new Pg.Settings(str("db.host", "127.0.0.1"), integer("db.port", 5432), str("db.name", "blog"), str("db.user", defaultUser), password);

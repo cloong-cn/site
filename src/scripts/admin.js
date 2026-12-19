@@ -180,6 +180,7 @@
     $$('[data-view]').forEach(function (v) { v.hidden = v.getAttribute('data-view') !== view; });
   }
   function showLogin(message) {
+    if (syDialog && syDialog.open) syDialog.close();
     signedIn = false;
     show('login');
     say($('[data-login-status]'), message || '', message ? 'error' : null);
@@ -233,6 +234,7 @@
   /* ------------------------------------------------------------ panes and addresses (#/posts, #/edit/12 …) */
   var current = null;
   function route() {
+    if (syDialog && syDialog.open) syDialog.close();
     if (!signedIn) return;
     var h = location.hash.replace(/^#\/?/, '');
     var parts = h.split('/');
@@ -1455,6 +1457,109 @@
   });
   var missingInput = $('[data-ed-missing-file]');
   missingInput.addEventListener('change', function () { fillMissing(missingInput.files); missingInput.value = ''; });
+  /* The token lives only in the local client until this dialog closes.
+     Read and preview first. Upload images only after the author confirms. */
+  var syDialog = $('[data-sy-dialog]');
+  var syId = $('[data-sy-id]'), syToken = $('[data-sy-token]');
+  var syRead = $('[data-sy-read]'), syApply = $('[data-sy-apply]');
+  var syPreview = $('[data-sy-preview]'), syStatus = $('[data-sy-status]');
+  var syPending;
+  function resetSiyuan() {
+    if (syPending) syPending.controller.abort();
+    syPending = null;
+    syToken.value = '';
+    syStatus.textContent = '';
+    syStatus.classList.remove('is-error');
+    syPreview.hidden = syApply.hidden = true;
+    $('pre', syPreview).textContent = $('h3', syPreview).textContent = '';
+    syRead.hidden = syRead.disabled = syApply.disabled = syId.disabled = syToken.disabled = false;
+  }
+  $('[data-sy-open]').addEventListener('click', function () {
+    more.open = false;
+    if (st.publishAt) { note('请先取消定时发布，再从思源读取。', 'info'); return; }
+    if (st.blocked || st.saving || st.publishing || dirty()) {
+      note('请先保存当前修改并处理冲突，再从思源读取。', 'info'); return;
+    }
+    resetSiyuan();
+    syId.value = fromExtra(st.extra, 'siyuanId');
+    syDialog.showModal();
+    if (syId.value) syToken.focus();
+  });
+  $('[data-sy-close]').addEventListener('click', function () { syDialog.close(); });
+  syDialog.addEventListener('close', resetSiyuan);
+  function syFailed(task, err) {
+    if (task !== syPending || !syDialog.open) return;
+    resetSiyuan();
+    syStatus.classList.add('is-error');
+    syStatus.textContent = err.message || '读取失败，请重试。';
+  }
+  syRead.addEventListener('click', async function () {
+    var task = syPending = { controller: new AbortController(), editor: st, before: snap() };
+    task.reader = Site.siyuan.reader(syToken.value.trim(), task.controller.signal);
+    syToken.value = '';
+    syRead.disabled = syId.disabled = syToken.disabled = true;
+    syStatus.classList.remove('is-error');
+    syStatus.textContent = '正在读取文档…';
+    try {
+      var doc = await task.reader.document(syId.value);
+      if (task !== syPending || !syDialog.open) return;
+      doc.body = Site.siyuan.prose(doc.body, cleanSiyuan);
+      if (!doc.body.trim()) throw new Error('清理思源标记后正文为空，已保留原文。');
+      task.doc = doc;
+      task.images = refs(doc.body).filter(function (url) { return /^(?:\.\/)?assets\//.test(url); });
+      $('h3', syPreview).textContent = doc.title || '未命名';
+      $('pre', syPreview).textContent = doc.body;
+      var replace = !!(st.id || body.value.trim());
+      syStatus.textContent = '将上传 ' + task.images.length + ' 张本地图片。' +
+        (replace ? '确认后替换当前正文，保留标题、网址和其他设置。' : '确认后写入编辑器。') + '修改会自动保存，需手动发布。';
+      syApply.textContent = replace ? '替换正文并保存' : '写入草稿';
+      syRead.hidden = true;
+      syApply.hidden = syPreview.hidden = false;
+    } catch (err) { syFailed(task, err); }
+  });
+  syApply.addEventListener('click', async function () {
+    var task = syPending;
+    if (!task || !task.doc || syApply.disabled) return;
+    syApply.disabled = true;
+    function check() {
+      if (task !== syPending || !syDialog.open || !signedIn || current !== 'editor' || st !== task.editor ||
+          st.blocked || st.publishAt || st.publishing || st.saving || task.before !== snap())
+        throw new Error('编辑器状态已变化，请重新读取。');
+    }
+    try {
+      check();
+      var doc = task.doc, paths = new Map();
+      for (var i = 0; i < task.images.length; i++) {
+        syStatus.textContent = '正在导入图片 ' + (i + 1) + ' / ' + task.images.length;
+        var url = task.images[i];
+        var file = await task.reader.image(url);
+        check();
+        paths.set(url, await upload(file));
+        check();
+      }
+      var text = Site.siyuan.prose(doc.body, function (part) {
+        return part.replace(IMG_RE, function (match, md, html) {
+          var src = md || html;
+          if (!paths.has(src)) return match;
+          var start = match.indexOf(src, md ? match.indexOf('](') + 2 : match.indexOf('src="') + 5);
+          return match.slice(0, start) + paths.get(src) + match.slice(start + src.length);
+        });
+      });
+      if (!f('title').value.trim()) f('title').value = doc.title || '未命名';
+      if (!st.id && !f('slug').value) f('slug').value = slugFrom(f('title').value);
+      st.extra = st.extra.filter(function (line) { return !/^siyuanId\s*:/.test(line); });
+      st.extra.push('siyuanId: ' + doc.id);
+      syDialog.close();
+      setText(text);
+      changed();
+      scanImages();
+      if (dirty()) save({}).then(function (ok) {
+        if (ok && task.editor === st) note('思源内容已保存，检查预览后再发布。', 'ok');
+      });
+      else note('正文没有变化。', 'info');
+    } catch (err) { syFailed(task, err); }
+  });
+
   /* SiYuan keeps pasted pictures in its workspace and serves them on this computer while it runs (port 6806) */
   function fromSiyuan(auto) {
     var wanted = missing.filter(function (u) { return /^assets\//.test(u); });

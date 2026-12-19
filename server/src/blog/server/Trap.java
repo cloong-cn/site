@@ -33,7 +33,7 @@ final class Trap implements HttpHandler {
   static final String STATUS = "<!--trap-status-->";
 
   private final CommentsConfig cfg;
-  private final Pg.Pool db;
+  private final Db.Pool db;
   private final Notifier notifier;
   private final Guard.Limiter limiter = new Guard.Limiter();
   private final Semaphore waiting = new Semaphore(8); /* attempts being made to wait at once; more are answered at once */
@@ -41,7 +41,7 @@ final class Trap implements HttpHandler {
 
   private record Cached(byte[] html, long modified) {}
 
-  Trap(CommentsConfig cfg, Pg.Pool db, Notifier notifier) {
+  Trap(CommentsConfig cfg, Db.Pool db, Notifier notifier) {
     this.cfg = cfg;
     this.db = db;
     this.notifier = notifier;
@@ -100,7 +100,7 @@ final class Trap implements HttpHandler {
     try {
       db.with(c -> c.query("INSERT INTO trap_hit (ip, kind, method, path, user_agent, username) VALUES ($1, $2, $3, $4, $5, $6)",
           ip, kind, method, path, agent, user));
-    } catch (Pg.Unavailable | Pg.PgError e) {
+    } catch (Db.Unavailable | Db.Failure e) {
       Log.warn("trap: could not record (%s)", e.getMessage());
     }
   }

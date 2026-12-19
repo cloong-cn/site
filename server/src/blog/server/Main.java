@@ -106,11 +106,11 @@ public final class Main {
     return HttpServer.create(new InetSocketAddress(host, port), 128);
   }
 
-  private static Pg.Pool pool(Pg.Settings db, int size) {
-    Pg.Pool pool = new Pg.Pool(db, size);
+  private static Db.Pool pool(Db.Settings db, int size) {
+    Db.Pool pool = new Db.Pool(db, size);
     try {
       pool.with(c -> c.query("SELECT 1"));
-      Log.info("database ok: %s@%s:%d/%s", db.user(), db.host(), db.port(), db.database());
+      Log.info("database ok: %s", db.label());
     } catch (RuntimeException e) {
       Log.warn("database not reachable yet (%s); will keep trying on each request", e.getMessage());
     }
@@ -118,7 +118,7 @@ public final class Main {
   }
 
   private static void serveComments(CommentsConfig cfg) throws Exception {
-    Pg.Pool pool = pool(cfg.db, cfg.dbPool);
+    Db.Pool pool = pool(cfg.db, cfg.dbPool);
     HttpServer server = listen(cfg.listenHost, cfg.listenPort);
     Notifier notifier = new Notifier(cfg);
     Comments comments = new Comments(cfg, pool, notifier);
@@ -149,7 +149,7 @@ public final class Main {
   }
 
   private static void serveAdmin(AdminConfig cfg) throws Exception {
-    Pg.Pool pool = pool(cfg.db, cfg.dbPool);
+    Db.Pool pool = pool(cfg.db, cfg.dbPool);
     Site site = new Site(cfg.base);
     Store store = new Store(pool);
     Jobs jobs = new Jobs();
@@ -194,12 +194,12 @@ public final class Main {
     }));
   }
 
-  private static void checkDb(Pg.Settings db, String sql, String what) {
+  private static void checkDb(Db.Settings db, String sql, String what) {
     System.out.println("配置文件没有问题。");
-    Pg.Pool pool = new Pg.Pool(db, 1);
+    Db.Pool pool = new Db.Pool(db, 1);
     try {
       String n = pool.with(c -> c.query(sql).get(0, "n"));
-      System.out.println("数据库连接正常（" + db.user() + "），现在有 " + n + " " + what + "。");
+      System.out.println("数据库连接正常（" + db.label() + "），现在有 " + n + " " + what + "。");
     } catch (RuntimeException e) {
       System.out.println("连不上数据库：" + e.getMessage());
       System.exit(1);

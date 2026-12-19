@@ -6,28 +6,27 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Articles, their versions and the home page's words, in PostgreSQL (tables post, post_revision, site_revision; see
+ * Articles, their versions and the home page's words, in the database (tables post, post_revision, site_revision; see
  * schema.sql). The editor saves the working copy as often as it likes; a published article additionally points at the
  * version the site shows (published_revision), so writing on never changes the site until you publish again.
  */
 final class Store {
   /** Saves in a row within this time make one version in the history, not one each. */
-  static final String COALESCE = "10 minutes";
+  static final int COALESCE_SECONDS = 600;
 
-  private final Pg.Pool db;
+  private final Db.Pool db;
 
-  Store(Pg.Pool db) { this.db = db; }
+  Store(Db.Pool db) { this.db = db; }
 
-  private static final String MS = "(extract(epoch FROM %s) * 1000)::bigint";
   /** The columns of an article's content, from the table (or alias) t. */
   private static String fields(String t) {
-    return String.join(", ", t + ".slug", t + ".title", t + ".date::text AS date", t + ".tags::text AS tags", t + ".description", t + ".cover",
-        t + ".comments", t + ".body", t + ".extra::text AS extra");
+    return String.join(", ", t + ".slug", t + ".title", t + ".date", t + ".tags", t + ".description", t + ".cover",
+        t + ".comments", t + ".body", t + ".extra");
   }
 
   static Posts.Post post(Map<String, String> r) {
     return new Posts.Post(r.get("slug"), r.get("title"), r.get("date"), strings(r.get("tags")), r.get("description"), r.get("cover"),
-        "t".equals(r.get("comments")), r.get("body"), strings(r.get("extra")));
+        Db.yes(r.get("comments")), r.get("body"), strings(r.get("extra")));
   }
 
   static List<String> strings(String json) {
@@ -49,9 +48,9 @@ final class Store {
 
   /** All articles (not those in the trash), or only the trash. Newest date first. */
   List<Map<String, Object>> list(boolean trash) {
-    Pg.Rows r = db.with(c -> c.query(
-        "SELECT p.id, p.slug, p.title, p.date::text AS date, p.tags::text AS tags, p.words, p.version, p.published_revision,"
-            + " " + MS.formatted("p.updated_at") + " AS updated, " + MS.formatted("p.deleted_at") + " AS deleted, " + MS.formatted("p.publish_at") + " AS publish_at,"
+    Db.Rows r = db.with(c -> c.query(
+        "SELECT p.id, p.slug, p.title, p.date, p.tags, p.words, p.version, p.published_revision,"
+            + " " + db.ms("p.updated_at") + " AS updated, " + db.ms("p.deleted_at") + " AS deleted, " + db.ms("p.publish_at") + " AS publish_at,"
             + " (pr.id IS NOT NULL AND (pr.slug, pr.title, pr.date, pr.tags, pr.description, pr.cover, pr.comments, pr.body)"
             + "   IS DISTINCT FROM (p.slug, p.title, p.date, p.tags, p.description, p.cover, p.comments, p.body)) AS changed"
             + " FROM post p LEFT JOIN post_revision pr ON pr.id = p.published_revision"
@@ -76,16 +75,16 @@ final class Store {
 
   /** draft: never published (or taken down); published: the site shows what is saved; changed: saved changes not on the site yet */
   private static String state(String publishedRevision, String changed) {
-    return publishedRevision == null ? "draft" : "t".equals(changed) ? "changed" : "published";
+    return publishedRevision == null ? "draft" : Db.yes(changed) ? "changed" : "published";
   }
 
   /* ================================================================ one article */
 
   Map<String, Object> get(long id) {
     return db.with(c -> {
-      Pg.Rows r = c.query("SELECT p.id, p.version, p.published_revision, p.aliases::text AS aliases, " + fields("p")
-          + ", " + MS.formatted("p.updated_at") + " AS updated, " + MS.formatted("p.deleted_at") + " AS deleted, " + MS.formatted("p.first_published_at") + " AS first_published,"
-          + " " + MS.formatted("p.publish_at") + " AS publish_at,"
+      Db.Rows r = c.query("SELECT p.id, p.version, p.published_revision, p.aliases, " + fields("p")
+          + ", " + db.ms("p.updated_at") + " AS updated, " + db.ms("p.deleted_at") + " AS deleted, " + db.ms("p.first_published_at") + " AS first_published,"
+          + " " + db.ms("p.publish_at") + " AS publish_at,"
           + " pr.slug AS live_slug, (pr.id IS NOT NULL AND (pr.slug, pr.title, pr.date, pr.tags, pr.description, pr.cover, pr.comments, pr.body)"
           + "   IS DISTINCT FROM (p.slug, p.title, p.date, p.tags, p.description, p.cover, p.comments, p.body)) AS changed"
           + " FROM post p LEFT JOIN post_revision pr ON pr.id = p.published_revision WHERE p.id = $1", id);
@@ -111,12 +110,12 @@ final class Store {
   void schedule(long id, Long at) {
     db.with(c -> at == null
         ? c.query("UPDATE post SET publish_at = NULL WHERE id = $1", id)
-        : c.query("UPDATE post SET publish_at = to_timestamp($2::double precision / 1000) WHERE id = $1 AND deleted_at IS NULL", id, at));
+        : c.query("UPDATE post SET publish_at = " + db.timestamp("$2") + " WHERE id = $1 AND deleted_at IS NULL", id, at));
   }
 
   /** The articles whose time has come, the earliest first. */
   List<Long> due() {
-    Pg.Rows r = db.with(c -> c.query("SELECT id FROM post WHERE publish_at <= now() AND deleted_at IS NULL ORDER BY publish_at, id"));
+    Db.Rows r = db.with(c -> c.query("SELECT id FROM post WHERE publish_at <= " + db.now() + " AND deleted_at IS NULL ORDER BY publish_at, id"));
     List<Long> out = new ArrayList<>();
     for (Map<String, String> row : r.maps()) out.add(num(row.get("id")));
     return out;
@@ -124,20 +123,20 @@ final class Store {
 
   /** The article (not in the trash) at this address: {id, version}, or null. */
   Map<String, Object> findBySlug(String slug) {
-    Pg.Rows r = db.with(c -> c.query("SELECT id, version FROM post WHERE slug = $1 AND deleted_at IS NULL", slug));
+    Db.Rows r = db.with(c -> c.query("SELECT id, version FROM post WHERE slug = $1 AND deleted_at IS NULL", slug));
     return r.size() == 0 ? null : Map.of("id", num(r.get(0, "id")), "version", num(r.get(0, "version")));
   }
 
   /** The working copy as it is now, with its version. */
   record Current(long id, int version, Posts.Post post, Long publishedRevision, String liveSlug, List<String> aliases, boolean deleted) {}
 
-  Current current(Pg.Conn c, long id, boolean lock) {
-    Pg.Rows r = c.query("SELECT p.id, p.version, p.published_revision, p.aliases::text AS aliases, p.deleted_at IS NOT NULL AS deleted, pr.slug AS live_slug, "
-        + fields("p") + " FROM post p LEFT JOIN post_revision pr ON pr.id = p.published_revision WHERE p.id = $1" + (lock ? " FOR UPDATE OF p" : ""), id);
+  Current current(Db.Conn c, long id, boolean lock) {
+    Db.Rows r = c.query("SELECT p.id, p.version, p.published_revision, p.aliases, p.deleted_at IS NOT NULL AS deleted, pr.slug AS live_slug, "
+        + fields("p") + " FROM post p LEFT JOIN post_revision pr ON pr.id = p.published_revision WHERE p.id = $1" + (lock && !db.sqlite ? " FOR UPDATE OF p" : ""), id);
     if (r.size() == 0) throw new Http.Fail(404, "not_found", "没有这篇文章（可能已经彻底删除了）");
     Map<String, String> row = r.maps().get(0);
     return new Current(id, Integer.parseInt(row.get("version")), post(row), numOrNull(row.get("published_revision")), row.get("live_slug"),
-        strings(row.get("aliases")), "t".equals(row.get("deleted")));
+        strings(row.get("aliases")), Db.yes(row.get("deleted")));
   }
 
   Current current(long id) {
@@ -159,8 +158,8 @@ final class Store {
         long postId = id;
         int newVersion;
         if (id == 0) {
-          Pg.Rows r = c.query("INSERT INTO post (slug, title, date, tags, description, cover, comments, body, extra, words)"
-              + " VALUES ($1, $2, $3::date, $4::jsonb, $5, $6, $7, $8, $9::jsonb, $10) RETURNING id, version",
+          Db.Rows r = c.query("INSERT INTO post (slug, title, date, tags, description, cover, comments, body, extra, words)"
+              + " VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id, version",
               p.slug(), p.title(), p.date(), Json.write(p.tags()), p.description(), p.cover(), p.comments(), p.body(), Json.write(p.extra()), p.words());
           postId = Long.parseLong(r.get(0, "id"));
           newVersion = Integer.parseInt(r.get(0, "version"));
@@ -169,45 +168,45 @@ final class Store {
           if (cur.deleted()) throw new Http.Fail(409, "trashed", "这篇文章在回收站里，先恢复再改");
           if (cur.version() != version && !force) throw new Http.Fail(409, "changed", "这篇文章在别的窗口或设备上保存过了");
           if (cur.post().equals(p)) return new Saved(id, cur.version(), now(c));
-          Pg.Rows r = c.query("UPDATE post SET slug = $2, title = $3, date = $4::date, tags = $5::jsonb, description = $6, cover = $7, comments = $8, body = $9,"
-              + " extra = $10::jsonb, words = $11, version = version + 1, updated_at = now() WHERE id = $1 RETURNING version",
+          Db.Rows r = c.query("UPDATE post SET slug = $2, title = $3, date = $4, tags = $5, description = $6, cover = $7, comments = $8, body = $9,"
+              + " extra = $10, words = $11, version = version + 1, updated_at = " + db.now() + " WHERE id = $1 RETURNING version",
               id, p.slug(), p.title(), p.date(), Json.write(p.tags()), p.description(), p.cover(), p.comments(), p.body(), Json.write(p.extra()), p.words());
           newVersion = Integer.parseInt(r.get(0, "version"));
         }
         revision(c, postId, p, kind);
         return new Saved(postId, newVersion, now(c));
       });
-    } catch (Pg.PgError e) {
+    } catch (Db.Failure e) {
       if ("23505".equals(e.state)) throw new Http.Fail(409, "slug_taken", "已经有一篇文章用了这个网址（/blog/" + p.slug() + "/），换一个");
       throw e;
     }
   }
 
-  private static long now(Pg.Conn c) {
-    return Long.parseLong(c.query("SELECT " + MS.formatted("now()") + " AS t").get(0, "t"));
+  private long now(Db.Conn c) {
+    return Long.parseLong(c.query("SELECT " + db.ms(db.now()) + " AS t").get(0, "t"));
   }
 
   /* another article has this address, as it is written or as it is on the site */
-  private static boolean taken(Pg.Conn c, String slug, long except) {
+  private static boolean taken(Db.Conn c, String slug, long except) {
     return c.query("SELECT 1 FROM post p LEFT JOIN post_revision r ON r.id = p.published_revision"
         + " WHERE p.id <> $2 AND p.deleted_at IS NULL AND (p.slug = $1 OR r.slug = $1) LIMIT 1", slug, except).size() > 0;
   }
 
   /** A version in the history: saves close together share one (the newest one is updated), anything else adds one. */
-  private static long revision(Pg.Conn c, long postId, Posts.Post p, String kind) {
+  private long revision(Db.Conn c, long postId, Posts.Post p, String kind) {
     if (kind.equals("save")) {
-      Pg.Rows last = c.query("SELECT id FROM post_revision WHERE post_id = $1 AND kind = 'save' AND saved_at > now() - interval '" + COALESCE + "'"
+      Db.Rows last = c.query("SELECT id FROM post_revision WHERE post_id = $1 AND kind = 'save' AND saved_at > " + db.ago(COALESCE_SECONDS)
           + " AND id = (SELECT max(id) FROM post_revision WHERE post_id = $1)", postId);
       if (last.size() > 0) {
         long rev = Long.parseLong(last.get(0, "id"));
-        c.query("UPDATE post_revision SET slug = $2, title = $3, date = $4::date, tags = $5::jsonb, description = $6, cover = $7, comments = $8, body = $9,"
-            + " extra = $10::jsonb, words = $11, saved_at = now() WHERE id = $1",
+        c.query("UPDATE post_revision SET slug = $2, title = $3, date = $4, tags = $5, description = $6, cover = $7, comments = $8, body = $9,"
+            + " extra = $10, words = $11, saved_at = " + db.now() + " WHERE id = $1",
             rev, p.slug(), p.title(), p.date(), Json.write(p.tags()), p.description(), p.cover(), p.comments(), p.body(), Json.write(p.extra()), p.words());
         return rev;
       }
     }
-    Pg.Rows r = c.query("INSERT INTO post_revision (post_id, kind, slug, title, date, tags, description, cover, comments, body, extra, words)"
-        + " VALUES ($1, $2, $3, $4, $5::date, $6::jsonb, $7, $8, $9, $10, $11::jsonb, $12) RETURNING id",
+    Db.Rows r = c.query("INSERT INTO post_revision (post_id, kind, slug, title, date, tags, description, cover, comments, body, extra, words)"
+        + " VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING id",
         postId, kind, p.slug(), p.title(), p.date(), Json.write(p.tags()), p.description(), p.cover(), p.comments(), p.body(), Json.write(p.extra()), p.words());
     return Long.parseLong(r.get(0, "id"));
   }
@@ -219,7 +218,7 @@ final class Store {
 
   /** What the site shows now: every published article, as published (not the working copies). */
   List<Live> published() {
-    Pg.Rows r = db.with(c -> c.query("SELECT p.id, p.aliases::text AS aliases, "
+    Db.Rows r = db.with(c -> c.query("SELECT p.id, p.aliases, "
         + fields("r") + " FROM post p JOIN post_revision r ON r.id = p.published_revision WHERE p.deleted_at IS NULL ORDER BY p.id"));
     List<Live> out = new ArrayList<>();
     for (Map<String, String> row : r.maps()) out.add(new Live(num(row.get("id")), post(row), strings(row.get("aliases"))));
@@ -243,7 +242,7 @@ final class Store {
     db.tx(c -> {
       current(c, built.id(), true); /* waits for, then holds, the article's row */
       long rev = revision(c, built.id(), built.post(), "publish");
-      c.query("UPDATE post SET published_revision = $2, aliases = $3::jsonb, first_published_at = coalesce(first_published_at, now()), publish_at = NULL WHERE id = $1",
+      c.query("UPDATE post SET published_revision = $2, aliases = $3, first_published_at = coalesce(first_published_at, " + db.now() + "), publish_at = NULL WHERE id = $1",
           built.id(), rev, Json.write(aliasesAfter(built)));
       if (built.liveSlug() != null && !built.liveSlug().equals(built.post().slug())) {
         c.query("UPDATE comment SET post = $2 WHERE post = $1", built.liveSlug(), built.post().slug());
@@ -259,7 +258,7 @@ final class Store {
 
   /** Into the trash: off the site too, and no longer due to go up. */
   void trash(long id) {
-    db.with(c -> c.query("UPDATE post SET deleted_at = now(), published_revision = NULL, publish_at = NULL WHERE id = $1 AND deleted_at IS NULL", id));
+    db.with(c -> c.query("UPDATE post SET deleted_at = " + db.now() + ", published_revision = NULL, publish_at = NULL WHERE id = $1 AND deleted_at IS NULL", id));
   }
 
   /** Back from the trash, as a draft. */
@@ -268,7 +267,7 @@ final class Store {
       Current cur = current(c, id, true);
       if (!cur.deleted()) return null;
       if (taken(c, cur.post().slug(), id)) throw new Http.Fail(409, "slug_taken", "现在有另一篇文章用着 /blog/" + cur.post().slug() + "/，先把那篇改个网址");
-      c.query("UPDATE post SET deleted_at = NULL, version = version + 1, updated_at = now() WHERE id = $1", id);
+      c.query("UPDATE post SET deleted_at = NULL, version = version + 1, updated_at = " + db.now() + " WHERE id = $1", id);
       return null;
     });
   }
@@ -281,7 +280,7 @@ final class Store {
   /* ================================================================ history */
 
   List<Map<String, Object>> revisions(long postId) {
-    Pg.Rows r = db.with(c -> c.query("SELECT r.id, r.kind, r.title, r.slug, r.words, " + MS.formatted("r.saved_at") + " AS at, (p.published_revision = r.id) AS live"
+    Db.Rows r = db.with(c -> c.query("SELECT r.id, r.kind, r.title, r.slug, r.words, " + db.ms("r.saved_at") + " AS at, (p.published_revision = r.id) AS live"
         + " FROM post_revision r JOIN post p ON p.id = r.post_id WHERE r.post_id = $1 ORDER BY r.id DESC LIMIT 300", postId));
     List<Map<String, Object>> out = new ArrayList<>();
     for (Map<String, String> row : r.maps()) {
@@ -292,7 +291,7 @@ final class Store {
       m.put("slug", row.get("slug"));
       m.put("words", num(row.get("words")));
       m.put("at", num(row.get("at")));
-      m.put("live", "t".equals(row.get("live")));
+      m.put("live", Db.yes(row.get("live")));
       out.add(m);
     }
     return out;
@@ -300,7 +299,7 @@ final class Store {
 
   Map<String, Object> revision(long revId) {
     return db.with(c -> {
-      Pg.Rows r = c.query("SELECT r.id, r.post_id, r.kind, " + MS.formatted("r.saved_at") + " AS at, " + fields("r") + " FROM post_revision r WHERE r.id = $1", revId);
+      Db.Rows r = c.query("SELECT r.id, r.post_id, r.kind, " + db.ms("r.saved_at") + " AS at, " + fields("r") + " FROM post_revision r WHERE r.id = $1", revId);
       if (r.size() == 0) throw new Http.Fail(404, "not_found", "没有这个版本");
       Map<String, String> row = r.maps().get(0);
       Map<String, Object> m = new LinkedHashMap<>(post(row).view());
@@ -317,7 +316,7 @@ final class Store {
   /** The newest saved home page: {id, data}, or null when it was never saved here. */
   Map<String, Object> site() {
     return db.with(c -> {
-      Pg.Rows r = c.query("SELECT id, data::text AS data FROM site_revision ORDER BY id DESC LIMIT 1");
+      Db.Rows r = c.query("SELECT id, data FROM site_revision ORDER BY id DESC LIMIT 1");
       if (r.size() == 0) return null;
       Map<String, Object> m = new LinkedHashMap<>();
       m.put("id", num(r.get(0, "id")));
@@ -333,14 +332,14 @@ final class Store {
   /** Saves the home page; base is the version the form opened (0 when it was never saved here). */
   long saveSite(Map<String, Object> data, long base) {
     return db.tx(c -> {
-      Pg.Rows last = c.query("SELECT coalesce(max(id), 0) AS id FROM site_revision");
+      Db.Rows last = c.query("SELECT coalesce(max(id), 0) AS id FROM site_revision");
       if (Long.parseLong(last.get(0, "id")) != base) throw new Http.Fail(409, "changed", "主页内容在别的窗口里改过了，刷新后再改");
-      return Long.parseLong(c.query("INSERT INTO site_revision (data) VALUES ($1::jsonb) RETURNING id", Json.write(data)).get(0, "id"));
+      return Long.parseLong(c.query("INSERT INTO site_revision (data) VALUES ($1) RETURNING id", Json.write(data)).get(0, "id"));
     });
   }
 
   List<Map<String, Object>> siteRevisions() {
-    Pg.Rows r = db.with(c -> c.query("SELECT id, " + MS.formatted("saved_at") + " AS at FROM site_revision ORDER BY id DESC LIMIT 50"));
+    Db.Rows r = db.with(c -> c.query("SELECT id, " + db.ms("saved_at") + " AS at FROM site_revision ORDER BY id DESC LIMIT 50"));
     List<Map<String, Object>> out = new ArrayList<>();
     for (Map<String, String> row : r.maps()) out.add(Map.of("id", num(row.get("id")), "at", num(row.get("at"))));
     return out;
@@ -362,15 +361,15 @@ final class Store {
         }
       };
       for (Map<String, String> r : c.query("SELECT title, deleted_at IS NOT NULL AS deleted, body || ' ' || cover AS text FROM post ORDER BY id DESC").maps()) {
-        add.accept(r.get("text"), "《" + r.get("title") + "》" + ("t".equals(r.get("deleted")) ? "（回收站里）" : ""));
+        add.accept(r.get("text"), "《" + r.get("title") + "》" + (Db.yes(r.get("deleted")) ? "（回收站里）" : ""));
       }
       for (Map<String, String> r : c.query("SELECT p.title, r.body || ' ' || r.cover AS text FROM post p JOIN post_revision r ON r.id = p.published_revision").maps()) {
         add.accept(r.get("text"), "《" + r.get("title") + "》");
       }
-      for (Map<String, String> r : c.query("SELECT data->>'title' AS title, data::text AS text FROM album ORDER BY id DESC").maps()) {
+      for (Map<String, String> r : c.query("SELECT data->>'title' AS title, data AS text FROM album ORDER BY id DESC").maps()) {
         add.accept(r.get("text"), "图集「" + r.get("title") + "」");
       }
-      Pg.Rows s = c.query("SELECT data::text AS text FROM site_revision ORDER BY id DESC LIMIT 1");
+      Db.Rows s = c.query("SELECT data AS text FROM site_revision ORDER BY id DESC LIMIT 1");
       if (s.size() > 0) add.accept(s.get(0, "text"), "主页");
       return out;
     });
@@ -382,7 +381,7 @@ final class Store {
   List<String> allTexts() {
     return db.with(c -> {
       List<String> out = new ArrayList<>();
-      for (String[] row : c.query("SELECT body || ' ' || cover FROM post UNION ALL SELECT body || ' ' || cover FROM post_revision UNION ALL SELECT data::text FROM site_revision UNION ALL SELECT data::text FROM album").data) out.add(row[0]);
+      for (String[] row : c.query("SELECT body || ' ' || cover FROM post UNION ALL SELECT body || ' ' || cover FROM post_revision UNION ALL SELECT CAST(data AS text) FROM site_revision UNION ALL SELECT CAST(data AS text) FROM album").data) out.add(row[0]);
       return out;
     });
   }
@@ -390,8 +389,8 @@ final class Store {
   /** Trash older than 30 days goes for good; records of the decoy pages after 90 days. Returns what was removed. */
   String sweep() {
     return db.with(c -> {
-      String posts = c.query("DELETE FROM post WHERE deleted_at < now() - interval '30 days'").tag;
-      String hits = c.query("DELETE FROM trap_hit WHERE at < now() - interval '90 days'").tag;
+      String posts = c.query("DELETE FROM post WHERE deleted_at < " + db.ago(30L * 86400)).tag;
+      String hits = c.query("DELETE FROM trap_hit WHERE at < " + db.ago(90L * 86400)).tag;
       return posts.replace("DELETE ", "") + " 篇回收站里的文章，" + hits.replace("DELETE ", "") + " 条假后台记录";
     });
   }

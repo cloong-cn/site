@@ -53,7 +53,25 @@ else
 fi
 
 echo "== 数据库"
-if command -v psql >/dev/null && id postgres >/dev/null 2>&1; then
+engine_a="$(prop db.engine "$A")"
+engine_c="$(prop db.engine "$C")"
+ext=dump
+if [ "${engine_a:-postgres}" != "${engine_c:-postgres}" ]; then
+  fail "两个服务的 db.engine 不一致"
+elif [ "$engine_a" = sqlite ]; then
+  ext=sqlite
+  file="$(prop db.file "$A")"
+  if [ "$file" != "$(prop db.file "$C")" ]; then fail "两个服务的 db.file 不一致"
+  elif [ ! -f "$file" ]; then fail "找不到 SQLite 数据库文件"
+  else
+    [ -r /opt/blog/sqlite-jdbc.jar ] && pass "已安装 SQLite 驱动" || fail "找不到 /opt/blog/sqlite-jdbc.jar"
+    for account in blog blog-comments; do
+      if runuser -u "$account" -- test -w "$file" && runuser -u "$account" -- test -w "$(dirname "$file")"; then
+        pass "$account 对 SQLite 文件和目录有写权限"
+      else fail "请检查 $account 对 SQLite 文件和目录的权限"; fi
+    done
+  fi
+elif command -v psql >/dev/null && id postgres >/dev/null 2>&1; then
   la="$(cd / && runuser -u postgres -- psql -Atc 'SHOW listen_addresses' 2>/dev/null)"
   case "$la" in
     localhost|127.0.0.1|"127.0.0.1, ::1"|"localhost, 127.0.0.1") pass "PostgreSQL 只监听本机（$la）" ;;
@@ -98,7 +116,7 @@ if command -v systemctl >/dev/null && systemctl list-units >/dev/null 2>&1; then
 else
   note "没有 systemd，跳过服务检查"
 fi
-latest="$(ls -1t "$BASE/backups/db/"blog-*.dump 2>/dev/null | head -n 1)"
+latest="$(ls -1t "$BASE/backups/db/"blog-*."$ext" 2>/dev/null | head -n 1)"
 if [ -n "$latest" ]; then
   age=$(( ($(date +%s) - $(stat -c %Y "$latest")) / 3600 ))
   [ "$age" -le 48 ] && pass "最近的备份是 $age 小时前" || fail "最近的备份已经是 $age 小时前了"
