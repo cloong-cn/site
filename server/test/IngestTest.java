@@ -52,6 +52,58 @@ public class IngestTest {
     http.createContext(config.path + "/api/", new Admin(config, db, store, new Site(config.base), null));
   }
 
+  private static void manage(AdminConfig cfg) throws Exception {
+    String code = Totp.code(Totp.decode(cfg.totpSecret), Totp.stepAt(System.currentTimeMillis()));
+    var login = CLIENT.send(post(PATH + "/api/login", "", Map.of("password", "test-password", "code", code))
+        .header("Origin", cfg.siteUrl).build(), HttpResponse.BodyHandlers.ofString());
+    assert login.statusCode() == 200;
+    String cookie = login.headers().firstValue("Set-Cookie").orElseThrow().split(";")[0];
+    String api = PATH + "/api/sources";
+    send(post(api + "/create", KEY, Map.of("name", "test")), 401);
+    send(post(api + "/create", KEY, Map.of("name", "test")).header("Cookie", cookie), 403);
+    var plain = post(api + "/create", "", Map.of("name", "test")).header("Cookie", cookie).header("Origin", cfg.siteUrl);
+    assert CLIENT.send(plain.build(), HttpResponse.BodyHandlers.discarding()).statusCode() == 403;
+    var newSource = send(post(api + "/create", "", Map.of("name", "Grok")).header("Cookie", cookie)
+        .header("Origin", cfg.siteUrl), 200);
+    String key = (String) newSource.get("token");
+    assert key.length() >= 43;
+    assert new PushSources(cfg).authenticate(key) != null;
+    String id = (String) ((Map<?, ?>) ((List<?>) newSource.get("sources")).getLast()).get("id");
+    var data = payload("managed");
+    send(post(api, key, data).GET(), 401);
+    send(post(ROUTE, key, data), 201);
+    send(post(ROUTE, key, payload("archive")), 409);
+    var list = send(post(api, "", Map.of()).header("Cookie", cookie).GET(), 200);
+    assert !list.toString().contains(key) && !list.toString().contains("hash");
+    var item = (Map<?, ?>) ((List<?>) list.get("sources")).getLast();
+    assert item.get("success").equals(1L) && item.get("failed").equals(1L);
+    assert ((List<?>) item.get("recent")).size() == 2;
+    for (String action : List.of("rename", "disable", "enable", "rotate", "delete")) {
+      var result = send(post(api + "/" + action, "", Map.of("name", "Renamed", "id", id))
+          .header("Cookie", cookie).header("Origin", cfg.siteUrl), 200);
+      switch (action) {
+        case "rename" -> { assert result.toString().contains("Renamed"); }
+        case "disable", "delete" -> {
+          send(post(ROUTE, key, data), 401);
+          try {
+            new PushSources(cfg).authenticate(key);
+            throw new AssertionError("revoked token accepted after restart");
+          } catch (Http.Fail e) { assert e.status == 401; }
+        }
+        case "enable" -> send(post(ROUTE, key, data), 200);
+        case "rotate" -> {
+          send(post(ROUTE, key, data), 401);
+          key = (String) result.get("token");
+          send(post(ROUTE, key, data), 200);
+        }
+      }
+      String saved = Files.readString(cfg.base.resolve(".push-sources.json"));
+      assert !saved.contains(key) && !saved.contains(KEY);
+    }
+    send(post(api + "/delete", "", Map.of("id", "config")).header("Cookie", cookie).header("Origin", cfg.siteUrl), 200);
+    assert ((List<?>) new PushSources(cfg).list().get("sources")).isEmpty();
+  }
+
   public static void main(String[] args) throws Exception {
     if (!IngestTest.class.desiredAssertionStatus()) throw new IllegalStateException("Use -ea");
     Path tmp = Files.createTempDirectory("ingest-test-");
@@ -71,7 +123,7 @@ public class IngestTest {
       throw new AssertionError("accepted the admin password as a token");
     } catch (IllegalArgumentException expected) { assert !expected.getMessage().contains(KEY); }
     AdminConfig disabled = AdminConfig.load(Files.writeString(conf, props.replace(PATH, PATH + "-off")));
-    AdminConfig cfg = AdminConfig.load(Files.writeString(conf, props + "ingest.token=" + KEY));
+    AdminConfig cfg = AdminConfig.load(Files.writeString(conf, props.replace("pbkdf2-sha256$test", Guard.hashPassword("test-password".toCharArray())) + "ingest.token=" + KEY));
     var http = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
     var db = new Db.Pool(cfg.db, 3);
     try (var threads = Executors.newVirtualThreadPerTaskExecutor()) {
@@ -161,6 +213,11 @@ public class IngestTest {
       }
       assert created == 1 && store.list(false).size() == 3 && store.published().size() == 1;
       assert store.revisions((long) store.findBySlug("concurrent").get("id")).size() == 1;
+      resetLimits(http, cfg, db, store);
+      manage(cfg);
+      resetLimits(http, cfg, db, store);
+      send(post(ROUTE, KEY, data), 404);
+      assert store.findBySlug("managed") != null;
       System.out.println("Ingest HTTP OK " + cfg.db.label());
     } finally {
       http.stop(0);

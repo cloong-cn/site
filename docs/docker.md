@@ -36,16 +36,11 @@ docker compose run --rm --no-deps init cat /keys/login
 
 ## Grok 周报直推
 
-正式 HTTPS 部署后，将 `.env` 中的 `BLOG_INGEST=false` 改为 `BLOG_INGEST=true`，再执行以下命令。
+正式 HTTPS 部署后，登录后台，打开「直推」，输入「Grok 周报」并点击「创建接口」。复制地址和只显示一次的令牌，分别存入任务平台的私密配置。无需改 `.env` 或重启容器。本机 HTTP 试用无法签发令牌。
 
-```bash
-bash deploy/compose.sh
-docker compose run --rm --no-deps init cat /keys/grok
-```
+按[请求示例](weekly.md#请求示例)发送 JSON。每期使用唯一的 `ai-weekly-` 开头的地址。重复发送会覆盖同名未发布草稿并取消旧排期，已发布文章返回 409。后台手动发布第一期后才会显示系列入口。
 
-把输出的两个值存入定时任务平台的私密配置。`BLOG_INGEST_URL` 是完整收稿地址，`BLOG_INGEST_TOKEN` 是专用令牌。不要发到对话中。按[请求示例](weekly.md#请求示例)发送 JSON。每期使用唯一的 `ai-weekly-` 开头的地址。重复发送会覆盖同名未发布草稿并取消旧排期，已发布文章返回 409。后台手动发布第一期后才会显示系列入口。
-
-停用时将开关改回 `false`，再运行 `bash deploy/compose.sh`。开关不会轮换令牌。此部署默认关闭 Gmail 导入。
+已有的 `BLOG_INGEST=true` 会在页面中显示为「配置文件接口」。该开关仅控制原配置令牌。重置令牌后请使用页面给出的新值，`/keys/grok` 不会同步更新。删除或重置旧接口后，重新启动不会重新启用同一旧令牌。管理记录随 `site` 卷保存。详见[接口管理](weekly.md#接口管理)。
 
 ## 运维与备份
 

@@ -153,6 +153,36 @@ def exercise_weekly(page, url):
     assert page.locator('[data-post-list] .pi-title').count() > 1
 
 
+def exercise_sources(page, url):
+    page.goto(url + '#/sources')
+    pane = page.locator('[data-pane="sources"]')
+    pane.locator('summary').click()
+    expect(pane.get_by_text('409 文章地址冲突')).to_be_visible()
+    pane.locator('form input').fill('每周推送')
+    pane.get_by_text('创建接口').click()
+    secret = pane.get_by_text('复制令牌')
+    expect(secret).to_be_visible()
+    assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+    pane.get_by_text('已保存，隐藏令牌').click()
+    expect(secret).to_have_count(0)
+    card = pane.locator('article').last
+    card.get_by_text('改名').click()
+    card.locator('input').fill('周报二号')
+    card.get_by_text('保存', exact=True).click()
+    expect(card.locator('h2')).to_have_text('周报二号')
+    for label in ['停用', '启用', '重置令牌', '确认作废旧令牌？']:
+        card.get_by_text(label, exact=True).click()
+    expect(secret).to_be_visible()
+    page.locator('[data-tab="posts"]').click()
+    expect(secret).to_have_count(0)
+    page.locator('[data-tab="sources"]').click()
+    expect(card.locator('h2')).to_have_text('周报二号')
+    expect(secret).to_have_count(0)
+    card.get_by_text('删除', exact=True).click()
+    card.get_by_text('确认删除接口和记录？').click()
+    expect(pane.locator('article')).to_have_count(1)
+
+
 if __name__ == '__main__':
     with socket.socket() as port:
         port.bind(('127.0.0.1', 0))
@@ -177,6 +207,9 @@ if __name__ == '__main__':
             weekly = browser.new_page(viewport={'width': 360, 'height': 800})
             weekly.set_default_timeout(6000)
             exercise_weekly(weekly, f'http://127.0.0.1:{number}/_admin/')
+            for width in (1280, 360):
+                weekly.set_viewport_size({'width': width, 'height': 800})
+                exercise_sources(weekly, f'http://127.0.0.1:{number}/_admin/')
             browser.close()
         print('Live editor checks passed')
     finally:

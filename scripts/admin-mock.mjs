@@ -8,7 +8,7 @@ import { readFile, readdir, mkdir, writeFile, stat, unlink } from 'node:fs/promi
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 
 const DAY = 864e5;
 
@@ -38,6 +38,8 @@ const words = (text) => {
 
 export async function createAdminMock({ root }) {
   const now = Date.now();
+  const sources = [{ id: 'demo', name: 'Grok · AI 周报', enabled: true, success: 2, failed: 1,
+    recent: [201, 409, 201].map((status, i) => ({ status, at: now - i * DAY, slug: 'ai-weekly-demo-' + (3 - i) })) }];
   const media = path.join(os.tmpdir(), 'blog-admin-demo', 'media'); /* pictures uploaded while trying it out */
   const galleryDir = path.join(root, 'content/gallery/sample');
 
@@ -260,6 +262,22 @@ export async function createAdminMock({ root }) {
     }
 
     switch (route) {
+      case 'sources': case 'sources/create': case 'sources/rename': case 'sources/enable':
+      case 'sources/disable': case 'sources/rotate': case 'sources/delete': {
+        const action = route.split('/')[1];
+        const { id, name } = action ? await json(req) : {};
+        const source = sources.find(s => s.id === id);
+        if (action && action !== 'create' && !source) return fail(res, 404, 'missing', '接口不存在，请刷新');
+        if (action === 'create' || action === 'rename') {
+          if (!name?.trim() || sources.some(s => s !== source && s.name === name)) return fail(res, 400, 'name', '请填写不重复的名称');
+          if (action === 'create') sources.push({ id: randomUUID(), name, enabled: true, success: 0, failed: 0, recent: [] });
+          else source.name = name;
+        }
+        if (action === 'delete') sources.splice(sources.indexOf(source), 1);
+        if (action === 'enable' || action === 'disable') source.enabled = action === 'enable';
+        const token = action === 'create' || action === 'rotate' ? 'demo-' + randomUUID() : undefined;
+        return send(res, 200, { demo: true, url: 'https://example.org/demo/api/ingest/draft', sources, token });
+      }
       case 'logout': signedIn = false; send(res, 200, { ok: true }); return;
       case 'me': send(res, 200, { name: site.data.name, site: 'http://localhost:4321', ip: '127.0.0.1', ready: true }); return;
 

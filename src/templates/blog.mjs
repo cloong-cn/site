@@ -504,6 +504,7 @@ export function adminPage(cfg, ctx) {
 <div class="admin-bar">
 <nav class="seg admin-tabs" aria-label="后台">
 <a href="#/posts" data-tab="posts">文章</a>
+<a href="#/sources" data-tab="sources">直推</a>
 <a href="#/albums" data-tab="albums">图集</a>
 <a href="#/media" data-tab="media">图片</a>
 <a href="#/comments" data-tab="comments">评论 <span class="num tab-badge" data-pending></span></a>
@@ -743,6 +744,8 @@ ${field('slug', '网址（/gallery/ 后面那段）', 'maxlength="80" spellcheck
 <p class="pane-sub">服务器上保留最近 5 次构建。切换只是临时回到旧版本，下次发布又会是最新内容。</p>
 <ol class="deploy-list" data-builds></ol>
 </div>
+
+<div class="pane" data-pane="sources" hidden></div>
 
 <div class="pane" data-pane="security" hidden>
 <div class="pane-head"><h1 class="pane-title">安全</h1><button class="btn btn-ghost pane-action" type="button" data-sec-clear>清空记录</button></div>

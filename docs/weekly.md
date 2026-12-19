@@ -17,9 +17,16 @@
 ### 服务端配置
 
 1. 部署 Java 后台。直推使用现有文章表和历史版本表，SQLite 和 PostgreSQL 都无需为直推增加表。
-2. 在服务器运行 `openssl rand -hex 32`。将生成的 64 个十六进制字符填入 `/etc/blog/admin.properties` 的 `ingest.token=` 后面。不要复用登录密码、验证器密钥或 `weekly.token`。`site.origin` 第一项填正式 HTTPS 域名，`listen.host` 保持 `127.0.0.1`。
-3. 使用当前 [Nginx](../deploy/nginx.conf) 或 [Caddy](../deploy/Caddyfile) 模板，按[部署说明](deploy.md#6-配置-https-和反向代理)检查并重载代理。已有配置请同步后台的 `X-Forwarded-Proto`、`X-Real-IP` 和请求体限制。Java 只信任本机代理重写的协议头，拒绝明文 HTTP、缺少协议头或多重协议头的请求。不要公开 8788 端口。
-4. 执行 `sudo systemctl restart blog-admin`。若需停用，清空 `ingest.token` 并重启。令牌只能写草稿，无权读取、删除或发布文章。
+2. 在 `/etc/blog/admin.properties` 中把 `site.origin` 第一项设为正式 HTTPS 域名，`listen.host` 保持 `127.0.0.1`。使用后台创建接口时可将 `ingest.token` 留空。
+3. 使用当前 [Nginx](../deploy/nginx.conf) 或 [Caddy](../deploy/Caddyfile) 模板，按[部署说明](deploy.md#6-配置-https-和反向代理)检查并重载代理。已有配置请同步后台的 `X-Forwarded-Proto`、`X-Real-IP` 和请求体限制。Java 只信任本机代理重写的协议头。不要公开 8788 端口。
+
+### 接口管理
+
+登录后台，打开「直推」，为每个推送平台创建一个具名接口。复制收稿地址和令牌，在任务平台的密钥管理中保存。令牌由 32 个随机字节生成，只在创建或重置时显示一次。修改名称不会改变令牌。停用后可重新启用，重置会使原令牌失效，删除会移除该接口及其统计记录，保留所有文章。操作即时生效。
+
+各接口共用一个 HTTPS 地址和草稿空间，请给不同来源分配不同的 `slug` 前缀，避免覆盖同名草稿。点击「刷新记录」查看累计成功和失败次数，展开单个接口可查看最近 20 次已鉴权请求。代理拦截、未通过鉴权以及鉴权前被限流的请求不会计入接口统计。
+
+已有 `ingest.token` 显示为「配置文件接口」。清空该项只关闭配置文件令牌。重置后新令牌由后台管理。若要完全关闭直推，请停用所有接口。单个 Java 后台实例将令牌摘要、状态和记录保存在 `blog.base/.push-sources.json`，请单独备份此文件，勿放入公开目录。恢复较早备份可能恢复已撤销的权限，请核对令牌并按需重置。
 
 ### 请求示例
 

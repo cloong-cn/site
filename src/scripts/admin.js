@@ -180,6 +180,7 @@
     $$('[data-view]').forEach(function (v) { v.hidden = v.getAttribute('data-view') !== view; });
   }
   function showLogin(message) {
+    clearSources();
     if (syDialog && syDialog.open) syDialog.close();
     signedIn = false;
     show('login');
@@ -256,6 +257,7 @@
     });
     root.classList.toggle('is-editing', pane === 'editor');
     var was = current;
+    if (was === 'sources') clearSources();
     current = pane;
     if (pane === 'posts') openPosts();
     else if (pane === 'editor') {
@@ -272,6 +274,7 @@
     else if (pane === 'media') openMedia();
     else if (pane === 'site') openSite();
     else if (pane === 'deploys') openDeploys();
+    else if (pane === 'sources') openSources();
     else if (pane === 'security') openSecurity();
     if (pane !== 'editor' && was === 'editor') {
       setMode('write');
@@ -3055,6 +3058,115 @@
       row.appendChild(ex);
       box.appendChild(row);
     }, function (err) { note(err.message, 'error'); });
+  }
+
+  /* Direct draft delivery. Clear the one-time secret on navigation and sign-out. */
+  var sourcePane = $('[data-pane="sources"]'), sourceRequest = 0;
+  function clearSources() {
+    sourceRequest++;
+    sourcePane.replaceChildren();
+  }
+  function openSources(action, data) {
+    var request = ++sourceRequest;
+    sourcePane.inert = true;
+    call(action ? 'sources/' + action : 'sources', data).then(function (result) {
+      if (request !== sourceRequest) return;
+      sourcePane.inert = false;
+      renderSources(result);
+    }, function (e) {
+      if (request !== sourceRequest) return;
+      sourcePane.inert = false;
+      if (!sourcePane.childElementCount) sourcePane.append(make('p', 'pane-sub', e.message), sourceButton('重试', function () { openSources(); }));
+      note(e.message, 'error');
+    });
+  }
+  function sourceButton(label, fn, primary) {
+    var b = button('btn ad-btn ' + (primary ? 'btn-primary' : 'btn-ghost'), label);
+    b.onclick = fn;
+    return b;
+  }
+  function sourceValue(label, value) {
+    var row = make('div', 'push-row'), code = make('code', '', value);
+    row.append(make('strong', '', label), code, sourceButton('复制' + label, async function () {
+      try { await navigator.clipboard.writeText(value); note(label + '已复制', 'ok'); }
+      catch { window.getSelection().selectAllChildren(code); note('已选中，请手动复制', 'info'); }
+    }));
+    return row;
+  }
+  function sourceForm(source) {
+    var form = make('form', 'push-row'), field = make('label', 'cm-field'), input = make('input');
+    input.required = true;
+    input.maxLength = 48;
+    input.autocomplete = 'off';
+    input.placeholder = ' ';
+    input.value = source ? source.name : '';
+    field.append(input, make('span', 'cm-label', source ? '接口名称' : '接口名称，例如 Grok 周报'));
+    var submit = make('button', 'btn btn-primary pane-action', source ? '保存' : '创建接口');
+    form.append(field, submit);
+    if (source) form.append(sourceButton('取消', function () { form.remove(); }));
+    form.onsubmit = function (e) {
+      e.preventDefault();
+      openSources(source ? 'rename' : 'create', { name: input.value.trim(), id: source && source.id });
+    };
+    return form;
+  }
+  var pushStatus = { 201: '新建草稿', 200: '更新或重复推送', 400: '内容格式错误', 409: '文章地址冲突',
+    413: '正文过大', 415: '需要 JSON', 429: '请求过于频繁', 500: '收稿失败', 503: '服务暂不可用' };
+  function renderSources(result) {
+    var sources = result.sources, enabled = sources.filter(function (s) { return s.enabled; }).length;
+    var head = make('div', 'pane-head');
+    head.append(make('h1', 'pane-title', '直推管理'), sourceButton('刷新记录', function () { openSources(); }));
+    sourcePane.replaceChildren(head, make('p', 'pane-sub', '共 ' + sources.length + ' 个接口 · ' + enabled +
+      ' 个启用中。所有来源共用收稿地址，各用独立令牌。只写入草稿，发布需人工确认。'));
+    if (result.demo) sourcePane.append(make('p', 'admin-banner', '演示数据 · 令牌仅供体验，无法接收真实推送。'));
+    if (!result.url.startsWith('https://')) {
+      sourcePane.append(make('p', 'admin-banner', '请先配置 HTTPS 域名，再创建直推接口。'));
+    } else {
+      sourcePane.append(sourceValue('地址', result.url));
+      if (result.token) {
+        var secret = make('div', 'backup-box');
+        secret.append(make('strong', '', '令牌只显示一次，请立即保存到推送平台的密钥管理中。'),
+          sourceValue('令牌', result.token), make('p', 'pane-sub', '使用 POST 发送 JSON，请求头为 Authorization: Bearer <令牌>'),
+          sourceButton('已保存，隐藏令牌', function () { secret.remove(); }));
+        sourcePane.append(secret);
+        secret.scrollIntoView({ block: 'nearest' });
+      }
+      sourcePane.append(sourceForm());
+    }
+    sources.forEach(function (s) {
+      var card = make('article', 'backup-box push-card'), title = make('div', 'pane-head');
+      var last = s.recent[0];
+      title.append(make('h2', '', s.name), make('span', s.enabled ? 'push-on' : '', s.enabled ? '已启用' : '已停用'));
+      card.append(title, make('p', 'pane-sub', '成功 ' + s.success + ' 次 · 失败 ' + s.failed + ' 次 · ' +
+        (last ? '最近 ' + stamp(last.at) + ' · ' + (pushStatus[last.status] || last.status) : '尚未收到推送')));
+      var actions = make('div', 'push-row');
+      function change(label, action, confirmText) {
+        var b = sourceButton(label, function () {
+          if (!confirmText || armed(b, confirmText)) openSources(action, { id: s.id });
+        });
+        actions.append(b);
+      }
+      actions.append(sourceButton('改名', function () {
+        if (!$('form', card)) actions.after(sourceForm(s));
+        $('input', card).focus();
+      }));
+      change(s.enabled ? '停用' : '启用', s.enabled ? 'disable' : 'enable');
+      change('重置令牌', 'rotate', '确认作废旧令牌？');
+      change('删除', 'delete', '确认删除接口和记录？');
+      card.append(actions);
+      if (last) {
+        var log = make('details');
+        log.append(make('summary', '', '推送记录 · 最近 ' + s.recent.length + ' 次'));
+        s.recent.forEach(function (r) {
+          var row = make('div', 'push-row');
+          row.append(make('time', '', stamp(r.at)), make('code', '', r.slug),
+            make('span', r.status >= 400 ? 'push-error' : 'push-on', r.status + ' ' + (pushStatus[r.status] || '失败')));
+          log.append(row);
+        });
+        card.append(log);
+      }
+      sourcePane.append(card);
+    });
   }
 
   /* ================================================================ security: the decoy sign-in pages */

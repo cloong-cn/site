@@ -3,8 +3,6 @@ package blog.server;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpsExchange;
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -18,30 +16,37 @@ final class Ingest {
   private static final Set<String> FIELDS = Set.of("slug", "title", "date", "tags", "markdown");
   private static final Pattern SLUG = Pattern.compile("[A-Za-z0-9][A-Za-z0-9-]{0,119}");
 
-  static void receive(HttpExchange x, AdminConfig cfg, Store store, Guard.Limiter limiter) throws IOException {
+  static void requireHttps(HttpExchange x) {
+    // Only the local TLS terminator can assert the original scheme. Reject duplicate/combined headers.
+    if (!(x instanceof HttpsExchange) && !(x.getRemoteAddress().getAddress().isLoopbackAddress()
+        && List.of("https").equals(x.getRequestHeaders().get("X-Forwarded-Proto"))))
+      throw new Http.Fail(403, "https_required", "仅允许 HTTPS");
+  }
+
+  static void receive(HttpExchange x, AdminConfig cfg, Store store, Guard.Limiter limiter, PushSources sources) throws IOException {
     String ip = Http.clientIp(x);
     String slug = "-";
     int status = 500;
+    String source = null;
     try {
-      if (cfg.ingestKey.isEmpty()) throw new Http.Fail(404, "not_found", "没有这个地址");
-      // Only the local TLS terminator can assert the original scheme. Reject duplicate/combined headers.
-      if (!(x instanceof HttpsExchange) && !(x.getRemoteAddress().getAddress().isLoopbackAddress()
-          && List.of("https").equals(x.getRequestHeaders().get("X-Forwarded-Proto"))))
-        throw new Http.Fail(403, "https_required", "仅允许 HTTPS");
+      requireHttps(x);
       if (!"POST".equals(x.getRequestMethod())) throw new Http.Fail(405, "method", "仅支持 POST");
       if (!limiter.allow("ingest:" + ip, 10, 60_000L)) throw rate(x);
       List<String> auth = x.getRequestHeaders().get("Authorization");
-      if (auth == null || auth.size() != 1 || !MessageDigest.isEqual(
-          ("Bearer " + cfg.ingestKey).getBytes(StandardCharsets.UTF_8), auth.getFirst().getBytes(StandardCharsets.UTF_8)))
-        throw new Http.Fail(401, "auth", "收稿令牌无效");
+      String key = auth != null && auth.size() == 1 && auth.getFirst().startsWith("Bearer ")
+          ? auth.getFirst().substring(7) : "";
+      source = sources.authenticate(key);
       if (!limiter.allow("ingest", 10, 60_000L)) throw rate(x);
 
       Map<String, Object> data = Http.jsonBody(x, MAX_BYTES);
-      if (!(data.get("slug") instanceof String name) || !SLUG.matcher(name).matches() || name.contains(cfg.ingestKey))
+      if (!(data.get("slug") instanceof String name) || !SLUG.matcher(name).matches() || name.contains(key)
+          || (!cfg.ingestKey.isEmpty() && name.contains(cfg.ingestKey)))
         throw new Http.Fail(400, "slug", "slug 以英文字母或数字开头，只能包含英文字母、数字和连字符，最长 120 字符");
       slug = name;
       if (slug.equals("archive")) throw new Http.Fail(409, "reserved", "这个地址已被博客归档占用");
       Posts.Post draft = draft(data, slug);
+      // A large upload may still be in progress when the owner revokes its key.
+      sources.authenticate(key);
       Store.Ingested result = store.ingest(draft);
       status = result.created() ? 201 : 200;
       Http.send(x, status, Map.of("id", result.id(), "slug", slug, "status", "draft",
@@ -63,6 +68,10 @@ final class Ingest {
       Log.warn("ingest failure: %s", e.getClass().getSimpleName());
       throw new Http.Fail(500, "server", "收稿失败");
     } finally {
+      if (source != null) {
+        try { sources.record(source, slug, status); }
+        catch (RuntimeException e) { Log.warn("ingest history unavailable"); }
+      }
       Log.info("ingest time=%s ip=%s slug=%s status=%d", Instant.now(), ip, slug, status);
     }
   }

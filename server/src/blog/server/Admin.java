@@ -51,6 +51,7 @@ final class Admin implements HttpHandler {
   private final Db.Pool db;
   private final Store store;
   private final Albums albums;
+  private final PushSources sources;
   private final Site site;
   private final Jobs jobs;
   private final Guard.Limiter limiter = new Guard.Limiter();
@@ -65,6 +66,7 @@ final class Admin implements HttpHandler {
     this.db = db;
     this.store = store;
     this.albums = new Albums(db);
+    this.sources = new PushSources(cfg);
     this.site = site;
     this.jobs = jobs;
   }
@@ -77,7 +79,7 @@ final class Admin implements HttpHandler {
       String route = path.substring(base.length() + 1);
       String method = x.getRequestMethod();
       if (route.equals("ingest/draft")) {
-        Ingest.receive(x, cfg, store, limiter);
+        Ingest.receive(x, cfg, store, limiter, sources);
         return;
       }
       if (route.equals("import/ai-weekly")) {
@@ -142,6 +144,12 @@ final class Admin implements HttpHandler {
       case "me" -> {
         want(method, "GET");
         ok(x, Map.of("name", cfg.ownerName, "site", cfg.siteUrl, "ip", Http.clientIp(x), "ready", site.ready()));
+      }
+      case "sources" -> { want(method, "GET"); ok(x, sources.list()); }
+      case "sources/create", "sources/rename", "sources/enable", "sources/disable", "sources/rotate", "sources/delete" -> {
+        want(method, "POST");
+        if (route.equals("sources/create") || route.equals("sources/rotate")) Ingest.requireHttps(x);
+        ok(x, sources.change(route.substring("sources/".length()), Http.jsonBody(x, 4096)));
       }
       case "posts" -> { want(method, "GET"); ok(x, Map.of("posts", store.list("1".equals(Http.query(x).get("trash"))))); }
       case "posts/get" -> { want(method, "GET"); ok(x, store.get(id(Http.query(x).get("id")))); }

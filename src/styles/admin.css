@@ -449,3 +449,14 @@ a.ir-title:hover { color: var(--link); }
   .sy-legend { gap: 10px; padding-inline: 10px; }
   .sy-actions .btn { padding-inline: 13px; font-size: 14px; }
 }
+
+/* Direct draft delivery */
+.push-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 16px 0; font-size: 14px; }
+.push-row code, .push-row .cm-field { flex: 1 1 180px; min-width: 0; }
+.push-row code { user-select: all; overflow-wrap: anywhere; }
+.push-card h2 { font-size: 19px; overflow-wrap: anywhere; }
+.push-card .push-row { margin-bottom: 0; }
+.push-card details { margin-top: 16px; font-size: 14px; color: var(--text-2); }
+.push-card summary { cursor: pointer; }
+.push-card .is-armed, .push-error { color: var(--c-warning); }
+.push-on { color: var(--link); }
