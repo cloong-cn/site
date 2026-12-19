@@ -31,14 +31,63 @@ def exercise(page, base):
     def rows():
         return rail.locator('li').evaluate_all("items => items.map(row => row.getBoundingClientRect().y)")
 
+    def record_scroll():
+        page.evaluate("""() => {
+            window.samples = [scrollY]
+            window.record = () => samples.push(scrollY)
+            addEventListener('scroll', record)
+        }""")
+
+    def scroll_samples():
+        return page.evaluate("() => { removeEventListener('scroll', record); return samples }")
+
+    def click_section(index):
+        link = rail.locator(f'[data-outline="{index}"]')
+        record_scroll()
+        link.click()
+        page.wait_for_function("hash => location.hash === hash", arg=link.evaluate('a => a.hash'))
+        samples = scroll_samples()
+        assert len(set(samples)) > 4, samples
+        error = link.evaluate("""a => {
+            const h = document.getElementById(decodeURIComponent(a.hash.slice(1)))
+            return h.getBoundingClientRect().top - parseFloat(getComputedStyle(h).scrollMarginTop)
+        }""")
+        assert abs(error) < 1
+
     # Cross the H3 to H2 boundary in the first screen without rearranging siblings.
     read(5)
     check(5)
     before = rows()
-    read(7)
+    # Measure the indent relative to the moving arc, not the edge of the screen.
+    sub, main = rail.locator('[data-outline="5"], [data-outline="7"]').evaluate_all("""links =>
+        links.map(a => {
+            const style = getComputedStyle(a)
+            return [parseFloat(style.paddingLeft) - parseFloat(style.getPropertyValue('--x')), +style.fontWeight]
+        })""")
+    assert sub[0] > main[0] + 20 and sub[1] < main[1]
+    click_section(7)
     check(7)
     assert before == rows()
     assert all(abs(b - a - 46) < .1 for a, b in zip(before, before[1:]))
+
+    # Interrupt a long click before its destination. No late scroll or anchor change.
+    previous_hash = page.evaluate('location.hash')
+    start = page.evaluate('scrollY')
+    rail.locator('[data-outline="12"]').click()
+    page.wait_for_function('y => scrollY > y + 80', arg=start)
+    page.mouse.move(300, 400)
+    page.mouse.wheel(0, -100)
+    page.wait_for_timeout(100)
+    stopped = page.evaluate('scrollY')
+    page.wait_for_timeout(660)
+    assert page.evaluate('scrollY') == stopped
+    assert page.evaluate('location.hash') == previous_hash
+
+    # Clicking a second link retargets the scroll without finishing the first.
+    rail.locator('[data-outline="12"]').click()
+    page.wait_for_function('y => scrollY > y + 100', arg=stopped)
+    click_section(4)
+    check(4)
 
     # In the middle, the same headings pass under the marker during and after a turn.
     read(12)
@@ -65,18 +114,14 @@ def exercise(page, base):
     check(12)
 
     # One notch produces intermediate scroll positions before landing on the heading.
-    page.evaluate("""() => {
-        window.samples = [scrollY]
-        window.record = () => samples.push(scrollY)
-        addEventListener('scroll', record)
-    }""")
+    record_scroll()
     page.mouse.wheel(0, 100)
     page.wait_for_selector('.orbit-toc.is-turning')
     assert not page.locator('.orbit-wheel').count()
     assert rail.locator('.orbit-window').evaluate("v => getComputedStyle(v).opacity") == '1'
     page.wait_for_selector('.orbit-toc.is-turning', state='detached')
     check(13)
-    samples = page.evaluate("() => { removeEventListener('scroll', record); return samples }")
+    samples = scroll_samples()
     assert len(set(samples)) > 4 and samples == sorted(samples), samples
     assert abs(page.evaluate('scrollY') - start - distance) < 1
 
@@ -120,6 +165,9 @@ def exercise(page, base):
     # The phone retains its temporary picker and full dialog.
     page.set_viewport_size({'width': 390, 'height': 844})
     toggle = page.locator('.orbit-toggle')
+    toggle.locator('.orbit-index').wait_for()
+    assert int(toggle.locator('.orbit-index b').inner_text()) > 0
+    assert int(toggle.locator('.orbit-index span').inner_text()) == rail.locator('li').count()
     toggle.hover()
     page.mouse.down()
     page.mouse.move(370, 450, steps=5)
@@ -129,7 +177,9 @@ def exercise(page, base):
     toggle.click()
     page.wait_for_selector('.orbit-panel[open] .orbit-toc.is-list')
     assert rail.locator('[aria-current]').count() == 1
-    page.keyboard.press('Escape')
+    page.emulate_media(reduced_motion='no-preference')
+    click_section(6)
+    assert not page.locator('.orbit-panel').is_visible()
     assert not errors, errors
 
 

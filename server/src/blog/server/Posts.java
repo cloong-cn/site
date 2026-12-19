@@ -173,7 +173,7 @@ final class Posts {
       readToml(t.group(1), data);
       text = text.substring(t.end());
     } else if (text.startsWith("\uFEFF")) text = text.substring(1);
-    text = cleanSiyuan(text);
+    text = cleanSiyuan(text, notes);
 
     String stem = name.replaceAll("^.*/", "").replaceAll("\\.(md|markdown|txt)$", "");
     String title = Text.line(first(data, "title"), 120);
@@ -221,16 +221,40 @@ final class Posts {
     return t.isEmpty() ? "post" : t;
   }
 
-  /** What SiYuan (and other block editors) leave in Markdown that means nothing on a web page. */
-  static String cleanSiyuan(String text) {
-    return text
-        .replace("\u200b", "")
-        .replaceAll("(?m)^\\s*\\{: [^}\\n]*\\}\\s*$\\n?", "")                                    /* block attributes */
-        .replaceAll("(?m)\\s*\\{: [^}\\n]*\\}$", "")
-        .replaceAll("(?m)^\\s*(?:\\{\\{\\{(?:row|col)|\\}\\}\\})\\s*$\\n?", "")                    /* super blocks */
-        .replaceAll("(?m)^\\s*\\{\\{[^}\\n]*\\}\\}\\s*$\\n?", "")                                  /* embedded queries */
-        .replaceAll("\\(\\(\\d{14}-[0-9a-z]{7}(?:\\s+[\"']([^\"'\\n]*)[\"'])?\\)\\)", "$1")        /* block references */
-        .replaceAll("\\[([^\\]\\n]*)\\]\\(siyuan://[^)\\s]*\\)", "$1");                            /* links into the notebook */
+  private static final Pattern CODE = Pattern.compile(
+      "(?ms)^[ \\t]*(\\x60{3,}|~{3,})[^\\n]*\\n.*?^[ \\t]*\\1[ \\t]*$|\\x60[^\\x60\\n]+\\x60");
+  private static final Pattern REFERENCE = Pattern.compile(
+      "\\(\\(\\d{14}-[0-9a-z]{7}(?:\\s+[\"']([^\"'\\n]*)[\"'])?\\)\\)|\\[([^\\]\\n]*)\\]\\(siyuan://[^)\\s]*\\)");
+  private static final Pattern QUERY = Pattern.compile("(?m)^[ \\t]*\\{\\{[^}\\n]*\\}\\}[ \\t]*$");
+
+  /** Neither references nor pictures in example code belong to the imported article. */
+  static String prose(String text, java.util.function.UnaryOperator<String> transform) {
+    Matcher code = CODE.matcher(text);
+    StringBuilder out = new StringBuilder();
+    int last = 0;
+    while (code.find()) {
+      out.append(transform.apply(text.substring(last, code.start()))).append(code.group());
+      last = code.end();
+    }
+    return out.append(transform.apply(text.substring(last))).toString();
+  }
+
+  private static String cleanSiyuan(String text, List<String> notes) {
+    String unresolved = "未命名的思源块引用保留了原标记，发布前请补充文字";
+    String query = "思源动态查询已保留，发布前请替换成查询结果";
+    return prose(text, part -> {
+      String cleaned = part.replace("\u200b", "")
+          .replaceAll("(?m)^[ \\t]*\\{: [^}\\n]*\\}[ \\t]*$\\n?", "")
+          .replaceAll("(?m)[ \\t]*\\{: [^}\\n]*\\}$", "")
+          .replaceAll("(?m)^[ \\t]*(?:\\{\\{\\{(?:row|col)|\\}\\}\\})[ \\t]*$\\n?", "");
+      if (QUERY.matcher(cleaned).find() && !notes.contains(query)) notes.add(query);
+      return REFERENCE.matcher(cleaned).replaceAll(m -> {
+        String label = m.group(1) != null ? m.group(1) : m.group(2);
+        if (label != null && !label.isBlank()) return Matcher.quoteReplacement(label);
+        if (!notes.contains(unresolved)) notes.add(unresolved);
+        return Matcher.quoteReplacement(m.group());
+      });
+    });
   }
 
   private static String toDate(String v) {

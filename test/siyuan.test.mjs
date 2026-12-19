@@ -55,3 +55,38 @@ test('permission failures and empty documents cannot replace the draft', async (
   await assert.rejects(setup(() => new Response('', { status: 403 })).client.document(id), /令牌/);
   await assert.rejects(setup(() => Response.json({ code: 0, data: { content: ' ' } })).client.document(id), /为空/);
 });
+
+test('paths with spaces, encoded Unicode, nested parentheses and captions round-trip outside code', () => {
+  const { api } = setup();
+  const code = '\x60![例](assets/ignore.png)\x60\n~~~md\n![例](assets/example.png)\n~~~';
+  const doc = ['![图](assets/山林 (1).png "图注")', '![图](<./assets/小溪 (山(2)).webp>)',
+    "<img src='assets/%E5%B1%B1%20(2).jpg'>", '![图](assets/山林 (1).png)', code].join('\n');
+  const report = api.review(doc);
+  assert.deepEqual([...report.images].map(api.asset), ['/data/assets/山林 (1).png', '/data/assets/小溪 (山(2)).webp', '/data/assets/山 (2).jpg']);
+  assert.equal(api.mapImages(doc, url => '/media/' + report.images.indexOf(url)),
+    ['![图](/media/0 "图注")', '![图](</media/1>)', "<img src='/media/2'>", '![图](/media/0)', code].join('\n'));
+  assert.equal(api.review('![错误](assets/../private.png)').invalid.length, 1);
+});
+
+test('unresolved blocks and dynamic queries survive until explicitly handled', async () => {
+  const { api, calls, client } = setup(() => Response.json({ code: 0, data: { kramdown: '## 另一篇笔记\n{: id="x"}' } }));
+  const raw = '((' + id + '))';
+  const doc = ['((' + id + ' "文字"))',raw,raw,'{{SELECT * FROM blocks}}','[附件](assets/文件.pdf)',
+    '[笔记](siyuan://blocks/' + id + ')','\x60' + raw + '\x60'].join('\n');
+  const first = api.review(doc);
+  assert.equal(first.queries, 1);
+  assert.equal(first.attachments, 1);
+  assert.equal(first.labels, 2);
+  assert.deepEqual([...first.pending], [id]);
+  assert.ok(first.body.includes(raw));
+  assert.ok(api.unresolved(first.body));
+  assert.ok(!api.unresolved('\x60' + raw + '\x60'));
+  assert.equal(calls.length, 0);
+  const resolved = new Map([[id, await client.block(id)]]);
+  assert.equal(calls[0].url, 'http://127.0.0.1:6806/api/block/getBlockKramdown');
+  assert.equal(api.review(doc, resolved).loaded, 2);
+  assert.equal(api.review(raw, resolved).body, '另一篇笔记');
+  await assert.rejects(setup(() => Response.json({ code: 0, data: { kramdown: raw } })).client.block(id), /普通短文本/);
+  await assert.rejects(client.block('not-a-block'), /文档/);
+  assert.equal(calls.length, 1);
+});

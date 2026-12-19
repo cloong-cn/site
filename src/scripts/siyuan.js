@@ -11,7 +11,7 @@
 
   function asset(url) {
     var path;
-    try { path = decodeURIComponent(url.split(/[?#]/)[0]).replace(/^\.\//, ''); }
+    try { path = decodeURIComponent(url.split(/[?#]/)[0].replace(/\\([()])/g, '$1')).replace(/^\.\//, ''); }
     catch (e) { throw new Error('图片路径编码有误，请检查思源中的图片。'); }
     if (!/^assets\/.+\.(png|jpe?g|webp|gif|avif|svg)$/i.test(path) ||
         /[\\%\x00-\x1f]/.test(path) || path.split('/').some(function (part) { return !part || part === '.' || part === '..'; })) {
@@ -43,7 +43,7 @@
           return blob;
         }
         var result = await res.json();
-        if (result.code !== 0 || !result.data || typeof result.data.content !== 'string')
+        if (result.code !== 0 || !result.data || typeof result.data[endpoint === 'api/block/getBlockKramdown' ? 'kramdown' : 'content'] !== 'string')
           throw new Error('无法导出文档，请检查文档 ID、API 令牌和文档权限。');
         return result.data;
       } catch (err) {
@@ -71,6 +71,15 @@
         if (text.length > 500000) throw new Error('正文超过 50 万字，请拆成几篇文章。');
         return { id: id, title: title.slice(0, 120), body: text };
       },
+      async block(id) {
+        var data = await post('api/block/getBlockKramdown', { id: parseId(id) });
+        var value = data.kramdown.replace(/\u200b/g, '').replace(/\{:[^}\n]*\}/g, '').trim();
+        /* Inline only a simple, single paragraph. Never recursively pull in
+           nested references, queries, HTML, code blocks or linked assets. */
+        if (!value || value.length > 500 || /[\r\n<>]|\(\(|\{\{|siyuan:\/\/|!\[|\]\(|^\x60{3}|^~~~/.test(value))
+          throw new Error('引用不是普通短文本，请在思源中填写引用标题。');
+        return value.replace(/^#{1,6} +/, '').replace(/([\\\x60*_[\]{}|~$])/g, '\\$1');
+      },
       image(url) { return post('api/file/getFile', { path: asset(url) }, true); },
     };
   }
@@ -80,6 +89,94 @@
     var parts = text.split(/(^[ \t]*`{3,}[^\n]*\n[\s\S]*?^[ \t]*`{3,}[ \t]*$|^[ \t]*~{3,}[^\n]*\n[\s\S]*?^[ \t]*~{3,}[ \t]*$|`[^`\n]+`)/gm);
     return parts.map(function (part, i) { return i % 2 ? part : transform(part); }).join('');
   }
+  /* Scan the destination up to its matching parenthesis, including raw spaces
+     in exported asset names. Keep alt text, title, quoting and code untouched. */
+  function mapImages(text, visit) {
+    return prose(text, function (part) {
+      var opener = /!\[(?:\\.|[^\]\\\n])*\]\([ \t]*|<img\b[^>\n]*?\ssrc\s*=\s*(["'])/gi;
+      var out = '', last = 0, m;
+      while ((m = opener.exec(part))) {
+        var start = opener.lastIndex, end = start;
+        if (m[1]) {
+          end = part.indexOf(m[1], start);
+          if (end < 0) continue;
+          opener.lastIndex = end + 1;
+        } else {
+          var depth = 1;
+          for (; end < part.length && part[end] !== '\n'; end++) {
+            var c = part[end];
+            if (c === '\\') end++;
+            else if (c === '(') depth++;
+            else if (c === ')' && --depth === 0) break;
+          }
+          opener.lastIndex = end + 1;
+          if (depth) continue;
+          var source = part.slice(start, end).trimEnd().replace(/[ \t](?:"[^"]*"|'[^']*')$/, '').trimEnd();
+          end = start + source.length;
+          if (source.startsWith('<') && source.endsWith('>')) { start++; end--; }
+        }
+        var url = part.slice(start, end);
+        if (!url) continue;
+        var to = visit(url);
+        if (to && to !== url) {
+          out += part.slice(last, start) + to;
+          last = end;
+        }
+      }
+      return out + part.slice(last);
+    });
+  }
+
+  function refs(text) {
+    var found = new Set();
+    mapImages(text, function (url) { found.add(url); });
+    return Array.from(found);
+  }
+
+  function local(url) { return /^(?:\.\/)?assets\//.test(url); }
+
+  function unresolved(text) {
+    var found = false;
+    if (!text.includes('((') && !text.includes('{{') && !text.includes('siyuan://')) return false;
+    prose(text, function (part) {
+      if (/\(\(\d{14}-[0-9a-z]{7}|\{\{[^}\n]*\}\}|siyuan:\/\/blocks\//.test(part)) found = true;
+      return part;
+    });
+    return found;
+  }
+
+  /* Keep unresolved syntax visible. Only explicit user action may read
+     another block, which can belong to a private document. */
+  function review(text, resolved) {
+    var pending = new Set(), queries = 0, labels = 0, unnamed = 0, attachments = 0, loaded = 0;
+    var body = prose(text, function (part) {
+      return part.replace(/\u200b/g, '')
+        .replace(/^[ \t]*\{: [^}\n]*\}[ \t]*$\n?/gm, '')
+        .replace(/[ \t]*\{: [^}\n]*\}$/gm, '')
+        .replace(/^[ \t]*(?:\{\{\{(?:row|col)|\}\}\})[ \t]*$\n?/gm, '')
+        .replace(/^[ \t]*\{\{[^}\n]*\}\}[ \t]*$/gm, function (raw) { queries++; return raw; })
+        .replace(/(?<!!)\[[^\]\n]*\]\(<?(?:\.\/)?assets\//g, function (raw) { attachments++; return raw; })
+        .replace(/\(\((\d{14}-[0-9a-z]{7})(?:\s+["']([^"'\n]*)["'])?\)\)|\[([^\]\n]*)\]\(siyuan:\/\/blocks\/(\d{14}-[0-9a-z]{7})(?:[?#][^)\s]*)?\)/g,
+          function (raw, block, anchor, label, link) {
+            var id = block || link, name = (anchor || label || '').trim();
+            if (name) { labels++; return name; }
+            if (resolved && resolved.has(id)) { loaded++; return resolved.get(id); }
+            unnamed++;
+            pending.add(id);
+            return raw;
+          });
+    });
+    var images = [], invalid = [], remote = 0, other = 0;
+    refs(body).forEach(function (url) {
+      if (local(url)) {
+        try { asset(url); images.push(url); } catch (err) { invalid.push(url); }
+      } else if (/^https?:\/\//i.test(url)) remote++;
+      else if (!/^(?:\/|data:)/.test(url)) other++;
+    });
+    return { body: body, images: images, invalid: invalid, remote: remote, other: other, queries: queries,
+      labels: labels, unnamed: unnamed, pending: Array.from(pending), loaded: loaded, attachments: attachments };
+  }
+
   window.Site = window.Site || {};
-  window.Site.siyuan = { reader: reader, prose: prose };
+  window.Site.siyuan = { reader: reader, prose: prose, mapImages: mapImages, refs: refs, review: review, unresolved: unresolved, local: local, asset: asset };
 })();

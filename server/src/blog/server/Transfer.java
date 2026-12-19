@@ -47,9 +47,9 @@ final class Transfer {
   private static final int MAX_ENTRIES = 5000;
   private static final int MAX_TEXT = 2 * 1024 * 1024;
   private static final long MAX_TOTAL = 1024L * 1024 * 1024;
-  private static final Pattern MD_IMAGE = Pattern.compile("(!\\[[^\\]\\n]*\\]\\(\\s*)(<[^>\\n]+>|[^)\\s]+)((?:\\s+\"[^\"\\n]*\")?\\s*\\))");
-  private static final Pattern HTML_IMAGE = Pattern.compile("(<img\\b[^>]*?\\ssrc=\")([^\"]+)(\")", Pattern.CASE_INSENSITIVE);
-  private static final Pattern PICTURE = Pattern.compile("(?i).*\\.(jpe?g|png|gif|webp|avif|heic)$");
+  private static final Pattern IMAGE_START = Pattern.compile(
+      "!\\[[^\\]\\n]*\\]\\([ \\t]*|<img\\b[^>\\n]*?\\ssrc\\s*=\\s*([\"'])", Pattern.CASE_INSENSITIVE);
+  private static final Pattern PICTURE = Pattern.compile("(?i).*\\.(jpe?g|png|gif|webp|avif|heic|svg)$");
 
   /* ================================================================ export */
 
@@ -254,8 +254,7 @@ final class Transfer {
       }
       notes.addAll(parsed.notes());
       Posts.Post p = parsed.post();
-      String body = rewrite(MD_IMAGE, p.body(), dir, notes);
-      body = rewrite(HTML_IMAGE, body, dir, notes);
+      String body = Posts.prose(p.body(), part -> rewrite(part, dir, notes));
       String cover = p.cover().isEmpty() ? "" : picture(p.cover(), dir, notes);
       if (cover == null || !Posts.image(cover)) {
         if (!p.cover().isEmpty()) notes.add("分享图 " + p.cover() + " 没有用上");
@@ -312,17 +311,40 @@ final class Transfer {
       return r;
     }
 
-    private String rewrite(Pattern p, String text, String dir, List<String> notes) {
-      Matcher m = p.matcher(text);
+    /** Match balanced parentheses and raw spaces in asset names, leaving captions intact. */
+    private String rewrite(String text, String dir, List<String> notes) {
+      Matcher m = IMAGE_START.matcher(text);
       StringBuilder out = new StringBuilder();
-      while (m.find()) {
-        String url = m.group(2);
-        if (url.startsWith("<") && url.endsWith(">")) url = url.substring(1, url.length() - 1);
+      int last = 0, next = 0;
+      while (next < text.length() && m.find(next)) {
+        int start = m.end(), end = start;
+        if (m.group(1) != null) {
+          end = text.indexOf(m.group(1), start);
+          if (end < 0) break;
+          next = end + 1;
+        } else {
+          int depth = 1;
+          for (; end < text.length() && text.charAt(end) != '\n'; end++) {
+            char c = text.charAt(end);
+            if (c == '\\') end++;
+            else if (c == '(') depth++;
+            else if (c == ')' && --depth == 0) break;
+          }
+          next = end + 1;
+          if (depth != 0) continue;
+          String raw = text.substring(start, end).stripTrailing()
+              .replaceFirst("[ \\t](?:\"[^\"]*\"|'[^']*')$", "").stripTrailing();
+          end = start + raw.length();
+          if (raw.startsWith("<") && raw.endsWith(">")) { start++; end--; }
+        }
+        if (end <= start) continue;
+        String url = text.substring(start, end).replace("\\(", "(").replace("\\)", ")");
         String to = picture(url, dir, notes);
-        m.appendReplacement(out, Matcher.quoteReplacement(m.group(1) + (to == null ? m.group(2) : to) + m.group(3)));
+        if (to == null) continue;
+        out.append(text, last, start).append(to);
+        last = end;
       }
-      m.appendTail(out);
-      return out.toString();
+      return out.append(text, last, text.length()).toString();
     }
 
     /** Where a picture of the file ends up on the site; null when it stays as written (and a note says why). */
@@ -342,7 +364,10 @@ final class Transfer {
         /* keep as written */
       }
       path = path.replaceAll("[?#].*$", "");
-      if (!PICTURE.matcher(path).matches()) return null;
+      if (!PICTURE.matcher(path).matches()) {
+        if (path.startsWith("assets/") || path.startsWith("./assets/")) notes.add("不支持的图片路径 " + u);
+        return null;
+      }
       String entry = find(path, dir);
       if (entry == null) {
         notes.add("找不到图片 " + u);

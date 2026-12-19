@@ -21,7 +21,7 @@
       picker.appendChild(rail.querySelector('.orbit-dot').cloneNode(true));
       labels = links.map(function (link, i) {
         var label = document.createElement('span');
-        label.className = 'wheel-label';
+        label.className = link.dataset.level === '3' ? 'wheel-label orbit-sub' : 'wheel-label';
         label.textContent = i ? link.textContent : '文章开头';
         label.hidden = true;
         picker.appendChild(label);

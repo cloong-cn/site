@@ -1216,17 +1216,6 @@
   var RICH = /<(h[1-6]|ul|ol|li|table|pre|blockquote|img|strong|b|em|i|a|code|hr|mark|del|s)\b/i;
   var LOOKS_MD = /(^|\n)\s{0,3}(#{1,6}\s|[-*+]\s|\d+[.)]\s|>\s|```|\|[^\n]*\|)|\*\*[^*\n]+\*\*|!?\[[^\]\n]*\]\([^)\n]+\)/;
 
-  /* what SiYuan leaves in Markdown that means nothing on a web page (the server cleans imports the same way) */
-  function cleanSiyuan(t) {
-    return t.replace(/\u200b/g, '')
-      .replace(/^\s*\{: [^}\n]*\}\s*$\n?/gm, '')
-      .replace(/\s*\{: [^}\n]*\}$/gm, '')
-      .replace(/^\s*(?:\{\{\{(?:row|col)|\}\}\})\s*$\n?/gm, '')
-      .replace(/^\s*\{\{[^}\n]*\}\}\s*$\n?/gm, '')
-      .replace(/\(\(\d{14}-[0-9a-z]{7}(?:\s+["']([^"'\n]*)["'])?\)\)/g, '$1')
-      .replace(/\[([^\]\n]*)\]\(siyuan:\/\/[^)\s]*\)/g, '$1');
-  }
-
   source.addEventListener('paste', pasteBody);
   function pasteText(e, text) {
     if (!text || e.isComposing || (mode !== 'live' && text.length <= 4096)) return;
@@ -1257,7 +1246,7 @@
     var siyuan = types.indexOf('text/siyuan') >= 0 || SIYUAN_HTML.test(html) || /\{: [^}\n]*id="\d{14}-/.test(plain);
     var md = null, how = '';
     if (siyuan) {
-      md = cleanSiyuan(plain || htmlToMd(html));
+      md = Site.siyuan.review(plain || htmlToMd(html)).body;
       how = '思源';
     } else if (html && RICH.test(html) && !LOOKS_MD.test(plain)) {
       md = htmlToMd(html);
@@ -1268,7 +1257,7 @@
     e.preventDefault();
     edit(s, en, md);
     var unresolved = refs(md).filter(function (r) { return kind(r) === 'missing'; });
-    if (how === '思源' && unresolved.some(function (u) { return /^assets\//.test(u); })) fromSiyuan(true);
+    if (how === '思源' && unresolved.some(Site.siyuan.local)) { scanImages(); fromSiyuan(true); }
     else noteWith(['已把' + how + '的格式转成 Markdown（Ctrl+Z 撤销，Ctrl+Shift+V 粘贴纯文本）。' + (unresolved.length ? '里面的图片还要补上，见上方提示。' : '')], 'ok');
     uploadInlineData();
   }
@@ -1420,15 +1409,7 @@
   }
 
   /* ---------------------------------------------------- pictures that are not on the server yet */
-  var IMG_RE = /!\[[^\]\n]*\]\(\s*<?([^)\s>]+)>?(?:\s+"[^"\n]*")?\s*\)|<img\b[^>]*?\ssrc="([^"]+)"/g;
-  function refs(text) {
-    var out = [], m;
-    /* pictures written as examples in code (a ``` block, or `![说明](路径)` in a line) are not pictures */
-    text = text.replace(/^([ \t]*)(`{3,}|~{3,})[^\n]*\n[\s\S]*?^\1\2[ \t]*$/gm, '').replace(/`[^`\n]+`/g, '');
-    IMG_RE.lastIndex = 0;
-    while ((m = IMG_RE.exec(text))) { var u = m[1] || m[2]; if (u && out.indexOf(u) < 0) out.push(u); }
-    return out;
-  }
+  var refs = Site.siyuan.refs;
   /* where a picture's address points: 'ok', 'remote' (another site), 'data' (the bytes themselves) or 'missing' (a path
      on the writer's own computer, from a pasted or imported text) */
   function kind(u) {
@@ -1449,6 +1430,9 @@
      other sites (which may refuse to show them) */
   function scanImages() {
     var all = refs(body.value);
+    var warning = $('[data-ed-references]');
+    warning.hidden = !Site.siyuan.unresolved(body.value);
+    warning.textContent = warning.hidden ? '' : '正文中还有思源块引用或动态查询。发布前请检查原标记，避免公开内部信息。';
     missing = all.filter(function (u) { return kind(u) === 'missing'; });
     var remote = all.filter(function (u) { return kind(u) === 'remote'; }).length;
     var box = $('[data-ed-missing]');
@@ -1459,16 +1443,14 @@
     }
     if (remote) t += (t ? ' ' : '') + remote + ' 张是外部图片（链接到别的网站），对方可能不让显示，建议下载后重新上传。';
     $('[data-ed-missing-text]').textContent = t;
-    $('[data-ed-siyuan]').hidden = !missing.some(function (u) { return /^assets\//.test(u); });
+    $('[data-ed-siyuan]').hidden = !missing.some(Site.siyuan.local);
   }
   function hasMissing(files) {
     return missing.length && Array.prototype.some.call(files, function (fl) { return missing.some(function (u) { return baseName(u) === fl.name.toLowerCase(); }); });
   }
   /* every place the text shows this picture now shows the uploaded one */
   function replaceUrl(from, to) {
-    var v = body.value;
-    [['](' + from, '](' + to], ['](<' + from + '>', '](' + to], ['src="' + from + '"', 'src="' + to + '"']].forEach(function (p) { v = v.split(p[0]).join(p[1]); });
-    setText(v);
+    setText(Site.siyuan.mapImages(body.value, function (url) { return url === from ? to : url; }));
   }
   /* files dropped on that notice: each goes where a missing picture has its file name (a single file for the single
      missing picture needs no match), is uploaded and swapped in */
@@ -1502,14 +1484,17 @@
   var syId = $('[data-sy-id]'), syToken = $('[data-sy-token]');
   var syRead = $('[data-sy-read]'), syApply = $('[data-sy-apply]');
   var syPreview = $('[data-sy-preview]'), syStatus = $('[data-sy-status]');
-  var syPending;
+  var syInputs = $('[data-sy-inputs]'), syBack = $('[data-sy-back]'), syExample = $('[data-sy-example]');
+  var syResolve = $('[data-sy-resolve]'), syPending;
   function resetSiyuan() {
     if (syPending) syPending.controller.abort();
     syPending = null;
     syToken.value = '';
     syStatus.textContent = '';
     syStatus.classList.remove('is-error');
-    syPreview.hidden = syApply.hidden = true;
+    syPreview.hidden = syApply.hidden = syBack.hidden = true;
+    syInputs.hidden = syExample.disabled = false;
+    $('[data-sy-checks]').replaceChildren();
     $('pre', syPreview).textContent = $('h3', syPreview).textContent = '';
     syRead.hidden = syRead.disabled = syApply.disabled = syId.disabled = syToken.disabled = false;
   }
@@ -1532,34 +1517,79 @@
     syStatus.classList.add('is-error');
     syStatus.textContent = err.message || '读取失败，请重试。';
   }
+  function showReview(task) {
+    var doc = task.doc, report = task.report = Site.siyuan.review(doc.body, task.resolved);
+    if (report.body.length > 500000) throw new Error('处理后的正文超过 50 万字，请拆分后再读取。');
+    if (!report.body.trim()) throw new Error('清理思源标记后正文为空，已保留原文。');
+    var replace = !!(st.id || body.value.trim());
+    var checks = $('[data-sy-checks]');
+    checks.replaceChildren();
+    function item(text, warning) { checks.appendChild(make('li', warning ? 'needs-review' : '', text)); }
+    $('h3', syPreview).textContent = doc.title || '未命名';
+    $('pre', syPreview).textContent = report.body;
+    $('[data-sy-summary]').textContent = report.body.length + ' 字符 · ' + report.images.length +
+      ' 张本地图片 · ' + (report.labels + report.unnamed + report.loaded) + ' 处引用';
+    if (report.images.length) item('确认后上传 ' + report.images.slice(0, 2).map(baseName).join('、') + (report.images.length > 2 ? ' 等图片' : '') + '，并替换地址。');
+    if (report.invalid.length) item('图片路径或格式不支持，请在思源中修正后重读。' + report.invalid.slice(0, 3).join('、'), true);
+    if (report.other) item(report.other + ' 张图片不在 assets 目录，请在草稿中补齐。', true);
+    if (report.remote) item(report.remote + ' 张外部图片保留原链接。', true);
+    if (report.labels) item(report.labels + ' 处引用或链接保留显示文字。');
+    if (report.loaded) item('已填入 ' + report.loaded + ' 处引用文字，请核对是否适合公开。', true);
+    if (report.pending.length) item(report.pending.length + ' 个块没有引用标题，已保留原标记。读取前请核对块 ID，避免带入私人笔记。', true);
+    if (report.queries) item(report.queries + ' 处动态查询保留原文，发布前请替换成结果。', true);
+    if (report.attachments) item(report.attachments + ' 个本地附件链接需手动处理。', true);
+    if (!checks.childElementCount) item('没有发现需要处理的本地图片或块引用。');
+    syResolve.hidden = !!task.example || !report.pending.length;
+    syResolve.textContent = report.pending.length > 30 ? '从本机读取前 30 个引用' : '从本机读取引用文字';
+    syResolve.disabled = false;
+    syInputs.hidden = syRead.hidden = true;
+    syBack.hidden = syPreview.hidden = false;
+    syApply.hidden = !!task.example || !!report.invalid.length;
+    syApply.disabled = false;
+    syApply.textContent = replace ? '替换正文并保存' : '写入草稿';
+    syStatus.textContent = task.example ? '只读示例，不连接思源，也不会保存。' : report.invalid.length ? '请先修正图片路径。' :
+      (replace ? '确认后仅替换正文，保留标题、网址和其他设置。' : '确认后保存为草稿。') + '发布前请检查预览。';
+  }
+  syBack.addEventListener('click', function () { resetSiyuan(); syId.focus(); });
+  syExample.addEventListener('click', function () {
+    syToken.value = '';
+    syStatus.classList.remove('is-error');
+    showReview({ example: true, doc: { title: '雨后，在山里走了一天',
+      body: '## 林间小径\n\n![雨后](assets/山林 (1).jpg)\n\n路线见 ((20260101120000-abcdef1 "徒步计划"))。\n\n补充记录 ((20260101120000-abcdef2))' } });
+  });
+  syResolve.addEventListener('click', async function () {
+    var task = syPending;
+    if (!task || !task.report || syResolve.disabled) return;
+    syApply.disabled = syResolve.disabled = true;
+    var ids = task.report.pending.slice(0, 30), failed = 0;
+    for (var i = 0; i < ids.length; i++) {
+      syStatus.textContent = '读取引用 ' + (i + 1) + ' / ' + ids.length;
+      try { task.resolved.set(ids[i], await task.reader.block(ids[i])); }
+      catch (err) { failed++; }
+      if (task !== syPending || !syDialog.open) return;
+    }
+    try { showReview(task); } catch (err) { syFailed(task, err); return; }
+    if (failed) syStatus.textContent = failed + ' 个引用无法读取或内容复杂，已保留原标记。可在思源中补上引用标题。';
+  });
   syRead.addEventListener('click', async function () {
     var task = syPending = { controller: new AbortController(), editor: st, before: snap() };
     task.reader = Site.siyuan.reader(syToken.value.trim(), task.controller.signal);
     syToken.value = '';
-    syRead.disabled = syId.disabled = syToken.disabled = true;
+    syExample.disabled = syRead.disabled = syId.disabled = syToken.disabled = true;
     syStatus.classList.remove('is-error');
     syStatus.textContent = '正在读取文档…';
     try {
       var doc = await task.reader.document(syId.value);
       if (task !== syPending || !syDialog.open) return;
-      doc.body = Site.siyuan.prose(doc.body, cleanSiyuan);
-      if (!doc.body.trim()) throw new Error('清理思源标记后正文为空，已保留原文。');
       task.doc = doc;
-      task.images = refs(doc.body).filter(function (url) { return /^(?:\.\/)?assets\//.test(url); });
-      $('h3', syPreview).textContent = doc.title || '未命名';
-      $('pre', syPreview).textContent = doc.body;
-      var replace = !!(st.id || body.value.trim());
-      syStatus.textContent = '将上传 ' + task.images.length + ' 张本地图片。' +
-        (replace ? '确认后替换当前正文，保留标题、网址和其他设置。' : '确认后写入编辑器。') + '修改会自动保存，需手动发布。';
-      syApply.textContent = replace ? '替换正文并保存' : '写入草稿';
-      syRead.hidden = true;
-      syApply.hidden = syPreview.hidden = false;
+      task.resolved = new Map();
+      showReview(task);
     } catch (err) { syFailed(task, err); }
   });
   syApply.addEventListener('click', async function () {
     var task = syPending;
-    if (!task || !task.doc || syApply.disabled) return;
-    syApply.disabled = true;
+    if (!task || !task.report || task.report.invalid.length || syApply.disabled) return;
+    syResolve.disabled = syApply.disabled = true;
     function check() {
       if (task !== syPending || !syDialog.open || !signedIn || current !== 'editor' || st !== task.editor ||
           st.blocked || st.publishAt || st.publishing || st.saving || task.before !== snap())
@@ -1567,23 +1597,18 @@
     }
     try {
       check();
-      var doc = task.doc, paths = new Map();
-      for (var i = 0; i < task.images.length; i++) {
-        syStatus.textContent = '正在导入图片 ' + (i + 1) + ' / ' + task.images.length;
-        var url = task.images[i];
-        var file = await task.reader.image(url);
-        check();
-        paths.set(url, await upload(file));
+      var doc = task.doc, paths = new Map(), images = task.report.images;
+      for (var i = 0; i < images.length; i++) {
+        syStatus.textContent = '正在导入图片 ' + (i + 1) + ' / ' + images.length;
+        var url = images[i];
+        try {
+          var file = await task.reader.image(url);
+          check();
+          paths.set(url, await upload(file));
+        } catch (error) { throw new Error(baseName(url) + ' 导入失败，未替换正文。' + error.message); }
         check();
       }
-      var text = Site.siyuan.prose(doc.body, function (part) {
-        return part.replace(IMG_RE, function (match, md, html) {
-          var src = md || html;
-          if (!paths.has(src)) return match;
-          var start = match.indexOf(src, md ? match.indexOf('](') + 2 : match.indexOf('src="') + 5);
-          return match.slice(0, start) + paths.get(src) + match.slice(start + src.length);
-        });
-      });
+      var text = Site.siyuan.mapImages(task.report.body, function (url) { return paths.get(url); });
       if (!f('title').value.trim()) f('title').value = doc.title || '未命名';
       if (!st.id && !f('slug').value) f('slug').value = slugFrom(f('title').value);
       st.extra = st.extra.filter(function (line) { return !/^siyuanId\s*:/.test(line); });
@@ -1601,14 +1626,17 @@
 
   /* SiYuan keeps pasted pictures in its workspace and serves them on this computer while it runs (port 6806) */
   function fromSiyuan(auto) {
-    var wanted = missing.filter(function (u) { return /^assets\//.test(u); });
+    var wanted = missing.filter(Site.siyuan.local);
     if (!wanted.length) return;
     note('正在从思源取图片…', 'busy');
     var got = 0;
     Promise.all(wanted.map(function (u) {
       var ctl = window.AbortController ? new AbortController() : null;
       var timer = setTimeout(function () { if (ctl) ctl.abort(); }, 5000);
-      return fetch(SIYUAN + u.split('/').map(encodeURIComponent).join('/').replace(/%2F/g, '/'), { mode: 'cors', credentials: 'omit', signal: ctl ? ctl.signal : undefined })
+      var path;
+      try { path = Site.siyuan.asset(u).slice('/data/'.length); }
+      catch (err) { clearTimeout(timer); return Promise.resolve(); }
+      return fetch(SIYUAN + path.split('/').map(encodeURIComponent).join('/'), { mode: 'cors', redirect: 'error', credentials: 'omit', signal: ctl ? ctl.signal : undefined })
         .then(function (r) { if (!r.ok) throw new Error(String(r.status)); return r.blob(); })
         .then(function (b) { if (!/^image\//.test(b.type)) throw new Error('not a picture'); return upload(b); })
         .then(function (path) { replaceUrl(u, path); got++; })

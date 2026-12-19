@@ -398,6 +398,13 @@ a.ir-title:hover { color: var(--link); }
 .sy-dialog { width: min(510px, calc(100vw - 32px)); }
 .sy-dialog .mp-head { justify-content: space-between; }
 .sy-fields { padding: 0 20px 20px; display: grid; gap: 14px; min-width: 0; grid-template-columns: minmax(0, 1fr); }
+.sy-inputs { display: grid; gap: 14px; min-width: 0; }
+.sy-inputs button { justify-self: start; }
+.sy-summary { margin: 6px 0 12px; font-size: 13px; color: var(--text-2); }
+.sy-checks { display: grid; gap: 7px; margin-bottom: 10px; font-size: 13px; line-height: 1.55; }
+.sy-checks li { padding-left: 15px; position: relative; overflow-wrap: anywhere; }
+.sy-checks li::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--link); position: absolute; left: 0; top: .5em; }
+.sy-checks .needs-review::before { background: var(--c-warning); }
 .sy-help { color: var(--text-2); font-size: 14px; line-height: 1.65; }
 .sy-help:empty { display: none; }
 .sy-help.is-error { color: var(--c-caution); }

@@ -12,21 +12,52 @@
   var heads = links.map(function (a) { return document.getElementById(decodeURIComponent(a.hash.slice(1))); });
   var prose = document.querySelector('.prose');
   var ctl = nav && Site.ruler(nav, { go: scrollToItem, wheel: false, list: true });
-  var N = links.length, raf = 0, pinned = -1, unpinTimer;
+  var N = links.length, raf = 0, pinned = -1, unpinTimer, clickFrame;
 
   function release() {
     if (pinned < 0) return;
     pinned = -1;
+    cancelAnimationFrame(clickFrame);
+    clickFrame = 0;
     clearTimeout(unpinTimer);
     schedule();
   }
   function setAnchor(i) {
     try { history.replaceState(null, '', i ? links[i].hash : location.pathname + location.search); } catch (e) { /* local file */ }
   }
+  /* Bound the duration of long jumps. Recheck the destination
+     as deferred images and code blocks acquire their final heights. */
+  function scrollArticle(i) {
+    wheel.reset();
+    release();
+    var from = window.scrollY, started = performance.now();
+    var inset = parseFloat(getComputedStyle(heads[i]).scrollMarginTop) || 0;
+    function destination() {
+      if (!i) return 0;
+      var top = window.scrollY + heads[i].getBoundingClientRect().top - inset;
+      return Math.max(0, Math.min(top, document.documentElement.scrollHeight - window.innerHeight));
+    }
+    var distance = Math.abs(destination() - from);
+    var duration = Math.min(620, 230 + Math.sqrt(distance) * 4);
+    pinned = i;
+    schedule();
+    function move(now) {
+      var t = reduce.matches || distance < 1 ? 1 : Math.max(0, Math.min(1, (now - started) / duration));
+      var progress = t * t * (3 - 2 * t);
+      window.scrollTo({ top: from + (destination() - from) * progress, behavior: 'instant' });
+      if (t < 1) clickFrame = requestAnimationFrame(move);
+      else {
+        setAnchor(i);
+        release();
+      }
+    }
+    move(started);
+  }
   function scrollToItem(i) {
     var target = heads[i];
     if (!target) return;
-    /* Long native scrolls can take well over a second on a code-heavy post. */
+    if (rail) return scrollArticle(i);
+    /* The album timeline retains its native scrolling behaviour. */
     var distance = i ? target.getBoundingClientRect().top - 88 : -window.scrollY;
     var behavior = reduce.matches || Math.abs(distance) > window.innerHeight ? 'instant' : 'smooth';
     pinned = i;
@@ -72,9 +103,18 @@
     scrollToItem(i);
   }
   links.forEach(function (a, i) { a.addEventListener('click', function (e) { jump(e, i); }); });
-  window.addEventListener('scrollend', release);
+  if (ctl) window.addEventListener('scrollend', release);
+  if (rail) {
+    window.addEventListener('pointerdown', function (e) {
+      /* Keep a second link steady until its click retargets the scroll. */
+      if (!rail.contains(e.target)) release();
+    }, { passive: true });
+    window.addEventListener('keydown', function (e) {
+      if (/^(ArrowUp|ArrowDown|PageUp|PageDown|Home|End|Escape| )$/.test(e.key)) release();
+    });
+  }
   window.addEventListener('wheel', release, { passive: true });
-  window.addEventListener('touchstart', release, { passive: true });
+  if (ctl) window.addEventListener('touchstart', release, { passive: true });
 
   var last = -1, lastPct = -1, panel, toggle, wheel, reading = 0;
   var rows, track, list, view, pct, left, minutes, height, positions = [8];
@@ -135,7 +175,9 @@
         schedule();
       }
     });
+    toggle.addEventListener('pointerdown', dismissTip);
     toggle.addEventListener('click', function () {
+      dismissTip();
       wheel.reset();
       panel.showModal();
       /* Refresh before the first paint, even when the previous chapter was
@@ -151,6 +193,36 @@
       if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) panel.close();
     });
   }
+
+  var tipTimer, idleTimer, introduced = false, chapter = -1;
+  function dismissTip() {
+    clearTimeout(tipTimer);
+    toggle.classList.remove('is-teaching');
+  }
+  function introduce() {
+    if (introduced) return;
+    introduced = true;
+    try {
+      if (localStorage.getItem('orbit-tip-seen')) return;
+      localStorage.setItem('orbit-tip-seen', '1');
+    } catch (e) { /* Private browsing may disable storage. */ }
+    toggle.classList.add('is-teaching');
+    tipTimer = setTimeout(dismissTip, 3600);
+  }
+  function updateHandle(active) {
+    if (chapter === active) return;
+    chapter = active;
+    toggle.querySelector('.orbit-index b').textContent = String(active).padStart(2, '0');
+    toggle.setAttribute('aria-label', '打开文章目录' + (active ? '，当前第 ' + active + ' 节，共 ' + rows.length + ' 节' : ''));
+    toggle.classList.toggle('has-chapter', active > 0);
+  }
+  if (rail) window.addEventListener('scroll', function () {
+    if (!compact) return;
+    dismissTip();
+    toggle.classList.add('is-reading');
+    clearTimeout(idleTimer);
+    idleTimer = setTimeout(function () { toggle.classList.remove('is-reading'); }, 450);
+  }, { passive: true });
 
   function isList() { return compact || expanded; }
   function setMode() {
@@ -294,6 +366,7 @@
       setMode();
       if (compact) {
         if (!panel.contains(rail)) panel.appendChild(rail);
+        introduce();
       } else {
         if (panel.open) panel.close();
         if (panel.contains(rail)) panel.after(rail);
@@ -308,7 +381,9 @@
     raf = 0;
     var turning = wheel && wheel.active();
     var line = 110, active = 0, pos = 0;
-    for (var i = 1; !turning && pinned < 0 && i < N; i++) {
+    /* While a click highlights its destination, keep the actual reading
+       position ready for a wheel gesture that interrupts the animation. */
+    for (var i = 1; !turning && (!ctl || pinned < 0) && i < N; i++) {
       if (!heads[i]) continue;
       var top = heads[i].getBoundingClientRect().top;
       if (top > line) {
@@ -322,12 +397,13 @@
     }
     var atEnd = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 2;
     if (atEnd) { active = N - 1; pos = 0; }
-    if (pinned >= 0) { active = pinned; pos = 0; }
+    if (ctl && pinned >= 0) { active = pinned; pos = 0; }
     if (ctl) ctl.set(active + pos);
     if (!turning) {
       reading = active;
-      showSection(active);
+      showSection(pinned >= 0 ? pinned : active);
     }
+    if (compact) updateHandle(reading);
     if (!prose || !rail) return;
     var r = prose.getBoundingClientRect();
     var start = Math.max(0, window.scrollY + r.top - window.innerHeight * .5);

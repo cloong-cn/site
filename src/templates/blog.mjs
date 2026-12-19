@@ -190,13 +190,18 @@ function outline(post) {
 
 function orbitNav(items, minutes) {
   return `<button type="button" class="orbit-toggle" aria-haspopup="dialog" aria-controls="orbit-panel" aria-label="打开文章目录" title="点按打开目录，上下滑动换章">
-<svg class="orbit-grip" width="34" height="160" viewBox="0 0 34 160" fill="none" stroke="currentColor" aria-hidden="true">
-<path d="M35 0 Q-7 80 35 160" opacity=".65"/>
-<path d="M30 0 Q-12 80 30 160" opacity=".18"/>
-<path d="M23 23h5 M15 42h8 M13 61h5 M13 99h5 M15 118h8 M23 137h5" stroke-linecap="round"/>
-<circle cx="14" cy="80" r="8" fill="currentColor" stroke="none" opacity=".14"/>
-<circle cx="14" cy="80" r="3.5" fill="currentColor" stroke="none"/>
-</svg></button>
+<svg class="orbit-grip" width="34" height="150" viewBox="0 0 34 150" fill="none" stroke="currentColor" aria-hidden="true">
+<path d="M35 0 Q21 16 17 48 M17 102 Q21 134 35 150" opacity=".64"/>
+<path d="M28 0 Q15 21 12 46 M12 104 Q15 129 28 150" opacity=".24"/>
+<path d="M19 20h6 M14 36h7 M14 114h7 M19 130h6" stroke-linecap="round"/>
+</svg>
+<span class="orbit-handle" aria-hidden="true">
+<svg width="18" height="16" viewBox="0 0 18 16" fill="none" stroke="currentColor" stroke-linecap="round">
+<path d="M6 3h10M6 8h8M6 13h10" stroke-width="1.5"/><path d="M2 3h.1M2 8h.1M2 13h.1" stroke-width="2.5"/>
+</svg>
+<span class="orbit-caption">目录</span>
+<span class="orbit-index num"><b></b><span>${String(items.length).padStart(2, '0')}</span></span>
+</span></button>
 <dialog id="orbit-panel" class="orbit-panel" aria-label="文章目录">
 <button type="button" aria-label="关闭目录" class="orbit-close" autofocus>×</button>
 <nav class="orbit-toc" aria-label="文章目录" data-minutes="${minutes}">
@@ -257,6 +262,7 @@ export function postPage(cfg, ctx, post, older, newer) {
     body: `${pageTop(cfg, ctx, 'blog')}
 <main id="main" class="page-main">
 <article class="article" ${resources} data-share-title="${esc(post.title)}" data-share-desc="${esc(post.description)}" data-share-date="${esc(longDate(post.date))}" data-share-site="${esc(`${cfg.brand || cfg.name} 的博客`)}">
+${toc.length ? '<span class="orbit-tip" aria-hidden="true">右侧轻点目录 · 上下滑动换章</span>' : ''}
 <a class="back" href="${ctx.href(BLOG)}">${icon.back} 博客</a>
 <div class="article-bar"><p class="article-meta"><time datetime="${ymd(post.date)}">${longDate(post.date)}</time>${post.updated ? `<span>更新于 <time datetime="${ymd(post.updated)}">${longDate(post.updated)}</time></span>` : ''}<span>约 ${wan(post.words || 0)}</span><span>阅读约 ${post.minutes} 分钟</span></p>${shareButton()}</div>
 <h1 class="article-title" id="article-title">${esc(post.title)}</h1>
@@ -510,6 +516,7 @@ ${field('series', '系列（同名的文章连成一组，可不写）', 'maxlen
 </details>
 </div>
 <p class="ed-note" data-ed-slug-note hidden></p>
+<p class="sy-help is-error" data-ed-references hidden></p>
 <div class="ed-missing" data-ed-missing hidden>
 <div class="ed-missing-text" data-ed-missing-text></div>
 <div class="ed-missing-actions">
@@ -673,12 +680,22 @@ ${field('slug', '网址（/gallery/ 后面那段）', 'maxlength="80" spellcheck
 <dialog class="media-picker sy-dialog" data-sy-dialog aria-labelledby="sy-heading">
 <div class="mp-head"><h2 class="mp-title" id="sy-heading">从思源读取</h2><button type="button" class="cm-link" data-sy-close>关闭</button></div>
 <div class="sy-fields">
+<div class="sy-inputs" data-sy-inputs>
 <p class="sy-help">请在这台电脑上打开思源。浏览器直连本机 6806 端口，API 令牌仅用于本次读取。</p>
 <label class="cm-field"><input data-sy-id autocomplete="off" spellcheck="false" placeholder=" " autofocus><span class="cm-label">文档 ID 或思源文档链接</span></label>
 <label class="cm-field"><input type="password" data-sy-token autocomplete="off" placeholder=" "><span class="cm-label">API 令牌（思源设置 → 关于）</span></label>
-<div data-sy-preview hidden><h3></h3><pre></pre></div>
+<button class="cm-link" type="button" data-sy-example>查看导入示例</button>
+</div>
+<div data-sy-preview hidden>
+<h3></h3>
+<p class="sy-summary" data-sy-summary></p>
+<ul class="sy-checks" data-sy-checks></ul>
+<button class="cm-link" type="button" data-sy-resolve hidden>从本机读取引用文字</button>
+<pre tabindex="0" aria-label="将要导入的 Markdown"></pre>
+</div>
 <p class="sy-help" role="status" data-sy-status></p>
 <button class="btn btn-primary" type="button" data-sy-read>读取并预览</button>
+<button class="btn btn-ghost" type="button" data-sy-back hidden>返回填写</button>
 <button class="btn btn-primary" type="button" data-sy-apply hidden>写入草稿</button>
 </div>
 </dialog>

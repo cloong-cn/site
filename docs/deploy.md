@@ -251,7 +251,8 @@ sudo systemctl start blog-comments blog-admin blog-backup.timer
 node --test test/siyuan.test.mjs
 sh server/build.sh
 sh server/sqlite-driver.sh
-javac -encoding UTF-8 -cp server/build/blog-server.jar -d server/build/test server/test/StorageTest.java
+javac -encoding UTF-8 -cp server/build/blog-server.jar -d server/build/test server/test/StorageTest.java server/test/ImportTest.java
+java -ea -cp server/build/blog-server.jar:server/build/test blog.server.ImportTest
 java -ea -cp server/build/blog-server.jar:server/build/test blog.server.StorageTest
 ```
 
