@@ -27,10 +27,10 @@
       {
         "name": "博客后台与评论服务",
         "desc": "用两个 Java 服务处理发布和评论审核。",
-        "stack": "Java 21 · PostgreSQL · systemd",
+        "stack": "Java 21 · PostgreSQL / SQLite · systemd",
         "source": "",
         "demo": "",
-        "post": "how-this-blog-works#后端：零依赖的 Java 服务",
+        "post": "how-this-blog-works#后端的两个 Java 服务",
         "image": "/images/work/comments.png"
       },
       {
