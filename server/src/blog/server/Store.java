@@ -49,7 +49,7 @@ final class Store {
   /** All articles (not those in the trash), or only the trash. Newest date first. */
   List<Map<String, Object>> list(boolean trash) {
     Db.Rows r = db.with(c -> c.query(
-        "SELECT p.id, p.slug, p.title, p.date, p.tags, p.words, p.version, p.published_revision,"
+        "SELECT p.id, p.slug, p.title, p.date, p.tags, p.words, p.version, p.published_revision, p.extra, pr.slug AS live_slug,"
             + " " + db.ms("p.updated_at") + " AS updated, " + db.ms("p.deleted_at") + " AS deleted, " + db.ms("p.publish_at") + " AS publish_at,"
             + " (pr.id IS NOT NULL AND (pr.slug, pr.title, pr.date, pr.tags, pr.description, pr.cover, pr.comments, pr.body)"
             + "   IS DISTINCT FROM (p.slug, p.title, p.date, p.tags, p.description, p.cover, p.comments, p.body)) AS changed"
@@ -60,6 +60,9 @@ final class Store {
       Map<String, Object> m = new LinkedHashMap<>();
       m.put("id", num(row.get("id")));
       m.put("slug", row.get("slug"));
+      m.put("liveSlug", row.get("live_slug"));
+      String source = Posts.siyuanId(strings(row.get("extra")));
+      if (source != null) m.put("siyuanId", source);
       m.put("title", row.get("title"));
       m.put("date", row.get("date"));
       m.put("tags", strings(row.get("tags")));

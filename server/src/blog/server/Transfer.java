@@ -169,6 +169,7 @@ final class Transfer {
     ZipFile zip;
     final Map<String, ZipEntry> entries = new LinkedHashMap<>();
     final Map<String, List<String>> byName = new HashMap<>();
+    final Map<String, String> documents = new HashMap<>();
     final Map<String, String> done = new HashMap<>(); /* zip entry → its address on the site */
     long read;
     int pictures;
@@ -179,6 +180,13 @@ final class Transfer {
       this.site = site;
       this.mode = mode;
       this.report = report;
+      /* Snapshot before importing so ZIP order cannot affect which link wins. */
+      for (var post : store.list(false)) {
+        if (post.get("siyuanId") instanceof String id) {
+          String slug = post.get("liveSlug") instanceof String live ? live : (String) post.get("slug");
+          documents.merge(id, slug, (a, b) -> ""); // Duplicate association, never guess.
+        }
+      }
     }
 
     void zip(Path file, boolean withSite) throws IOException {
@@ -247,7 +255,7 @@ final class Transfer {
       List<String> notes = new ArrayList<>();
       Posts.Parsed parsed;
       try {
-        parsed = Posts.fromFile(name, text, today);
+        parsed = Posts.fromFile(name, text, today, documents);
       } catch (Http.Fail f) {
         row(name, null, null, "失败", List.of(f.getMessage()));
         return;

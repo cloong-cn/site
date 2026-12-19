@@ -551,7 +551,7 @@ async function buildAdminAssets(bundle, kdir) {
     bundle: true, write: false, minify: true, format: 'esm', target: 'es2020',
   });
   await emit('admin-live.js', editor.outputFiles[0].contents);
-  await emit('site-admin.js', await bundle('theme.js', 'theme-icon.js', 'siyuan.js', 'admin.js'));
+  await emit('site-admin.js', await bundle('theme.js', 'theme-icon.js', 'siyuan.js', 'siyuan-diff.js', 'admin.js'));
   /* the admin editor's preview turns Markdown into HTML in the browser with the same library the build uses */
   await emit('admin-marked.js', await readFile(path.join(pkgDir('marked'), 'lib/marked.umd.js')));
   await emit('admin-katex.js', await readFile(path.join(kdir, 'katex.min.js'))); /* and the formulas */

@@ -21,6 +21,8 @@ public class StorageTest {
       long id = s.save(0, 0, first, false, "import").id();
       assert s.current(id).post().equals(first);
       assert s.list(false).getFirst().get("state").equals("draft");
+      assert s.list(false).getFirst().get("siyuanId").equals("20200101121212-123abc4");
+      assert s.list(false).getFirst().get("liveSlug") == null;
       assert s.findBySlug("first").get("id").equals(id);
       s.schedule(id, 1760000000123L);
       assert s.due().contains(id) && s.get(id).get("publishAt").equals(1760000000123L);
@@ -30,6 +32,8 @@ public class StorageTest {
       s.save(id, 1, next, false, "save");
       assert s.get(id).get("state").equals("changed");
       assert s.published().getFirst().post().equals(first);
+      assert s.list(false).getFirst().get("liveSlug").equals("first");
+      assert !s.list(false).getFirst().containsKey("siyuanId");
       assert s.revisions(id).get(1).get("live").equals(true);
       assert s.revision((long)s.revisions(id).getFirst().get("id")).get("body").equals("段落");
       try { s.save(id, 1, first, false, "save"); throw new AssertionError("missed conflict"); }

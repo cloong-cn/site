@@ -145,9 +145,40 @@
     return found;
   }
 
+  /* Only the authenticated post list supplies destinations. Labels are never
+     used to guess which document a block belongs to. */
+  function linkIndex(posts, current, source) {
+    var ids = new Map(), slugs = new Map(), titles = new Map();
+    function add(map, key, post) {
+      if (!key) return;
+      map.set(key, map.has(key) && map.get(key) !== post ? null : post);
+    }
+    function normalize(title) { return title.trim().replace(/\s+/g, ' ').toLowerCase(); }
+    posts.forEach(function (post) {
+      if (post.deleted || !post.slug) return;
+      add(ids, post.siyuanId, post);
+      add(slugs, post.slug, post);
+      add(slugs, post.liveSlug, post);
+      add(titles, normalize(post.title || ''), post);
+    });
+    return function (id, wiki) {
+      if (id && source === id) return { reason: '指向当前文章' };
+      var post = id ? ids.get(id) : slugs.has(wiki) ? slugs.get(wiki) : titles.get(normalize(wiki));
+      if (post === null) return { reason: '匹配到多篇文章' };
+      if (!post) return { reason: '未找到关联文章' };
+      if (current && post.id === current) return { reason: '指向当前文章' };
+      return { slug: post.liveSlug || post.slug, title: post.title, draft: post.state === 'draft' };
+    };
+  }
+
+  /* Handle SiYuan block references, document links and existing wiki links
+     in one pass so a generated link is never converted a second time. */
+  var reference = /\(\((\d{14}-[0-9a-z]{7})(?:[ \t]+(?:"([^"\n]*)"|'([^'\n]*)'))?\)\)|(?<!!)\[([^\]\n]*)\]\(<?siyuan:\/\/blocks\/(\d{14}-[0-9a-z]{7})(?:[?#][^)\s>]*)?>?\)|(?<!!)\[\[([^\[\]\n|#]+)(#[^\[\]\n|]+)?(?:\|([^\[\]\n]+))?\]\]/g;
+
   /* Keep unresolved syntax visible. Only explicit user action may read
      another block, which can belong to a private document. */
-  function review(text, resolved) {
+  function review(text, resolved, match) {
+    var links = [], skipped = [];
     var pending = new Set(), queries = 0, labels = 0, unnamed = 0, attachments = 0, loaded = 0;
     var body = prose(text, function (part) {
       return part.replace(/\u200b/g, '')
@@ -156,15 +187,28 @@
         .replace(/^[ \t]*(?:\{\{\{(?:row|col)|\}\}\})[ \t]*$\n?/gm, '')
         .replace(/^[ \t]*\{\{[^}\n]*\}\}[ \t]*$/gm, function (raw) { queries++; return raw; })
         .replace(/(?<!!)\[[^\]\n]*\]\(<?(?:\.\/)?assets\//g, function (raw) { attachments++; return raw; })
-        .replace(/\(\((\d{14}-[0-9a-z]{7})(?:\s+["']([^"'\n]*)["'])?\)\)|\[([^\]\n]*)\]\(siyuan:\/\/blocks\/(\d{14}-[0-9a-z]{7})(?:[?#][^)\s]*)?\)/g,
-          function (raw, block, anchor, label, link) {
-            var id = block || link, name = (anchor || label || '').trim();
-            if (name) { labels++; return name; }
-            if (resolved && resolved.has(id)) { loaded++; return resolved.get(id); }
-            unnamed++;
-            pending.add(id);
-            return raw;
-          });
+        .replace(reference, function (raw, block, fixed, dynamic, label, link, wiki, section, alias) {
+          var id = block || link, name = (fixed || dynamic || label || alias || '').trim();
+          if (match) {
+            var key = (wiki || '').trim();
+            if (wiki && /^\d{14}-[0-9a-z]{7}$/.test(key)) id = key;
+            var target = match(id, key);
+            if (target.slug && !/[\[\]\n]/.test(name)) {
+              var to = target.slug + (section || '');
+              links.push({ name: name || target.title, to: to, draft: target.draft });
+              return '[[' + to + (name ? '|' + name : '') + ']]';
+            }
+            if (!resolved || !resolved.has(id)) skipped.push({ name: name || id || wiki, reason: target.reason || '显示文字含方括号' });
+            /* The public renderer otherwise chooses the first identical title. */
+            if (wiki && target.reason === '匹配到多篇文章') return name || key;
+          }
+          if (wiki) return raw;
+          if (name) { labels++; return name; }
+          if (resolved && resolved.has(id)) { loaded++; return resolved.get(id); }
+          unnamed++;
+          pending.add(id);
+          return raw;
+        });
     });
     var images = [], invalid = [], remote = 0, other = 0;
     refs(body).forEach(function (url) {
@@ -173,10 +217,10 @@
       } else if (/^https?:\/\//i.test(url)) remote++;
       else if (!/^(?:\/|data:)/.test(url)) other++;
     });
-    return { body: body, images: images, invalid: invalid, remote: remote, other: other, queries: queries,
+    return { body: body, links: links, skipped: skipped, images: images, invalid: invalid, remote: remote, other: other, queries: queries,
       labels: labels, unnamed: unnamed, pending: Array.from(pending), loaded: loaded, attachments: attachments };
   }
 
   window.Site = window.Site || {};
-  window.Site.siyuan = { reader: reader, prose: prose, mapImages: mapImages, refs: refs, review: review, unresolved: unresolved, local: local, asset: asset };
+  window.Site.siyuan = { reader: reader, linkIndex: linkIndex, prose: prose, mapImages: mapImages, refs: refs, review: review, unresolved: unresolved, local: local, asset: asset };
 })();

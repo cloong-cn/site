@@ -6,7 +6,7 @@ import socket
 import subprocess
 import time
 
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import expect, sync_playwright
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -61,6 +61,86 @@ def exercise(page, url):
     assert not errors, errors
 
 
+def exercise_import(page, url):
+    errors = []
+    page.on('pageerror', lambda error: errors.append(str(error)))
+    doc = '20260101120000-abcdef3'
+    target = '20260101120000-abcdef2'
+    initial = '第一行\n只在博客里改过'
+    exported = '第一行\n看 ((' + target + ' "路线"))'
+    headers = {'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*',
+               'Access-Control-Allow-Methods': 'POST'}
+    calls = []
+
+    def kernel(route):
+        if route.request.method == 'OPTIONS':
+            route.fulfill(status=204, headers=headers)
+            return
+        assert route.request.headers['authorization'] == 'Token test'
+        endpoint = route.request.url.split('/')[-1]
+        calls.append(endpoint)
+        if endpoint == 'getFile':
+            route.fulfill(path=ROOT / 'src/public/images/demo-1.jpg', headers=headers)
+            return
+        assert endpoint == 'exportMdContent' and route.request.post_data_json['id'] == doc
+        route.fulfill(json={'code': 0, 'data': {'content': exported, 'hPath': '/随笔/思源标题'}}, headers=headers)
+
+    def create(slug, source):
+        data = dict(slug=slug, title='博客标题', body=initial, date='2026-02-03',
+                    extra=['siyuanId: ' + source], tags=['旅行'])
+        return page.request.post(url + 'api/posts/save', data=data).json()['id']
+
+    page.route('http://127.0.0.1:6806/**', kernel)
+    page.goto(url + '#/new/siyuan-example')
+    apply = page.locator('[data-sy-apply]')
+    lines = page.locator('[data-sy-lines]')
+    lines.wait_for()
+    assert not apply.is_visible() and not calls
+    assert page.locator('[data-sy-dialog]').evaluate("e => e.scrollWidth <= e.clientWidth")
+    page.click('[data-sy-close]')
+    create('route', target)
+    post_id = create('walk', doc)
+    page.goto(url + '#/edit/' + str(post_id))
+    expect(page.locator(".ed-title")).to_have_value("博客标题")
+
+    def saved():
+        return page.request.get(url + 'api/posts/get?id=' + str(post_id)).json()
+
+    def read():
+        page.click('[data-ed-more] summary')
+        page.click('[data-sy-open]')
+        assert page.input_value('[data-sy-id]') == doc
+        page.fill('[data-sy-token]', 'test')
+        page.click('[data-sy-read]')
+        lines.wait_for()
+
+    read()
+    assert '只在博客里改过' in lines.inner_text() and '[[route|路线]]' in lines.inner_text()
+    page.click('[data-sy-view=links]')
+    assert '/blog/route/' in page.inner_text('[data-sy-pane=links]')
+    page.click('[data-sy-close]')
+    assert saved()['body'] == initial
+    read()
+    with page.expect_response('**/api/posts/save'):
+        apply.click()
+    post = saved()
+    assert post['body'] == '第一行\n看 [[route|路线]]' and post['state'] == 'draft'
+    assert post['title'] == '博客标题' and post['tags'] == ['旅行'] and post['slug'] == 'walk'
+    read()
+    assert '正文相同' in lines.inner_text() and not apply.is_visible()
+    page.click('[data-sy-close]')
+    exported += '\n![山](assets/mountain.jpg)'
+    read()
+    assert '上传图片' in apply.inner_text()
+    apply.click()
+    page.locator('[data-sy-lines]').get_by_text('/media/').wait_for()
+    assert saved()['body'] == post['body']
+    with page.expect_response('**/api/posts/save'):
+        apply.click()
+    assert '/media/' in saved()['body'] and calls.count('getFile') == 1
+    assert not errors, errors
+
+
 if __name__ == '__main__':
     with socket.socket() as port:
         port.bind(('127.0.0.1', 0))
@@ -79,6 +159,9 @@ if __name__ == '__main__':
             page = browser.new_page()
             page.set_default_timeout(8000)
             exercise(page, f'http://127.0.0.1:{number}/_admin/')
+            review = browser.new_page(viewport={'width': 390, 'height': 844})
+            review.set_default_timeout(6000)
+            exercise_import(review, f'http://127.0.0.1:{number}/_admin/')
             browser.close()
         print('Live editor checks passed')
     finally:

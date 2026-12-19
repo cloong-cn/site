@@ -684,19 +684,31 @@ ${field('slug', '网址（/gallery/ 后面那段）', 'maxlength="80" spellcheck
 <p class="sy-help">请在这台电脑上打开思源。浏览器直连本机 6806 端口，API 令牌仅用于本次读取。</p>
 <label class="cm-field"><input data-sy-id autocomplete="off" spellcheck="false" placeholder=" " autofocus><span class="cm-label">文档 ID 或思源文档链接</span></label>
 <label class="cm-field"><input type="password" data-sy-token autocomplete="off" placeholder=" "><span class="cm-label">API 令牌（思源设置 → 关于）</span></label>
-<button class="cm-link" type="button" data-sy-example>查看导入示例</button>
+<button class="cm-link" type="button" data-sy-example>查看双链和正文对比示例</button>
 </div>
 <div data-sy-preview hidden>
 <h3></h3>
 <p class="sy-summary" data-sy-summary></p>
 <ul class="sy-checks" data-sy-checks></ul>
 <button class="cm-link" type="button" data-sy-resolve hidden>从本机读取引用文字</button>
-<pre tabindex="0" aria-label="将要导入的 Markdown"></pre>
+<div class="sy-views" role="group" aria-label="导入预览">
+<button type="button" data-sy-view="diff">正文对比</button>
+<button type="button" data-sy-view="text">导入全文</button>
+<button type="button" data-sy-view="links">站内链接</button>
+</div>
+<div class="sy-pane" data-sy-pane="diff" hidden>
+<div class="sy-legend"><span data-sy-old></span><span data-sy-new></span></div>
+<div class="sy-lines" data-sy-lines tabindex="0" aria-label="正文差异"></div>
+</div>
+<pre class="sy-pane" data-sy-pane="text" tabindex="0" aria-label="将要导入的 Markdown"></pre>
+<div class="sy-pane sy-targets" data-sy-pane="links" hidden tabindex="0" aria-label="双链匹配结果"></div>
 </div>
 <p class="sy-help" role="status" data-sy-status></p>
 <button class="btn btn-primary" type="button" data-sy-read>读取并预览</button>
-<button class="btn btn-ghost" type="button" data-sy-back hidden>返回填写</button>
+<div class="sy-actions" data-sy-actions hidden>
+<button class="btn btn-ghost" type="button" data-sy-back>返回填写</button>
 <button class="btn btn-primary" type="button" data-sy-apply hidden>写入草稿</button>
+</div>
 </div>
 </dialog>
 <dialog class="media-picker" data-media-picker aria-label="从图片库选择">

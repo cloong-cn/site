@@ -411,3 +411,41 @@ a.ir-title:hover { color: var(--link); }
 .sy-fields h3 { font-size: 17px; overflow-wrap: anywhere; }
 .sy-fields pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 14px/1.65 var(--font-sans); background: var(--surface); padding: 12px; margin: 8px 0 0; max-height: 28dvh; overflow: auto; border-radius: var(--r-sm); }
 .sy-fields button:disabled { opacity: .55; }
+
+/* The comparison and the full draft share the same bounded reading area. */
+.sy-dialog.is-review { width: min(716px, calc(100vw - 28px)); }
+.sy-actions { display: flex; justify-content: flex-end; gap: 10px; }
+.sy-views {
+  display: flex; gap: 4px; padding: 4px; margin: 14px 0 10px; background: var(--surface-2);
+  border-radius: 12px;
+}
+.sy-views button {
+  flex: 1; background: none; border: 0; color: var(--text-2); font-size: 13px;
+  font-weight: 500; padding: 8px 2px; border-radius: 9px; cursor: pointer;
+}
+.sy-views button[aria-pressed="true"] { background: var(--card-bg); color: var(--text); box-shadow: var(--card-shadow); }
+.sy-pane { border: 1px solid var(--line); border-radius: var(--r-sm); overflow: hidden; }
+.sy-lines, .sy-targets, .sy-fields pre.sy-pane { max-height: 37dvh; overflow: auto; overscroll-behavior: contain; }
+.sy-legend { display: flex; gap: 18px; padding: 9px 14px; font-size: 12px; font-weight: 600; background: var(--surface); }
+.sy-legend span:first-child, .sy-del { --change: var(--c-caution); }
+.sy-legend span:last-child, .sy-add { --change: var(--c-tip); }
+.sy-legend span, .sy-line b { color: var(--change); }
+.sy-line { display: grid; grid-template-columns: 38px 18px minmax(0, 1fr); padding: 5px 12px 5px 0;
+  line-height: 1.65; font-size: 14px; background: color-mix(in srgb, var(--change) 9%, transparent); }
+.sy-line b, .sy-line small { text-align: center; font-variant-numeric: tabular-nums; align-self: start; }
+.sy-line small { font-size: 11px; color: var(--text-2); padding-top: 2px; }
+.sy-line span { white-space: pre-wrap; overflow-wrap: anywhere; }
+.sy-line mark { background: color-mix(in srgb, var(--change) 19%, transparent); color: inherit; border-radius: 3px; }
+.sy-gap { font-size: 12px; background: var(--surface); color: var(--text-2); text-align: center; padding: 6px; }
+.sy-lines .cm-link, .sy-targets .cm-link { padding: 10px 14px; }
+.sy-target { display: flex; align-items: baseline; justify-content: space-between; gap: 6px 18px; flex-wrap: wrap;
+  padding: 12px 14px; font-size: 14px; overflow-wrap: anywhere; }
+.sy-target + .sy-target { border-top: 1px solid var(--line); }
+.sy-target span { font-size: 13px; color: var(--link); }
+.sy-target.needs-review span { color: var(--c-warning); }
+@media (max-width: 540px) {
+  .sy-fields { padding-inline: 14px; }
+  .sy-views button { font-size: 12px; }
+  .sy-legend { gap: 10px; padding-inline: 10px; }
+  .sy-actions .btn { padding-inline: 13px; font-size: 14px; }
+}

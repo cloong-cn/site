@@ -45,6 +45,17 @@ final class Posts {
     int words() { return Posts.words(body); }
   }
 
+  private static final Pattern SIYUAN_ID = Pattern.compile(
+      "siyuanId\\s*[:=]\\s*([\"']?)(\\d{14}-[a-z0-9]{7})\\1\\s*");
+
+  static String siyuanId(List<String> extra) {
+    for (String line : extra) {
+      Matcher m = SIYUAN_ID.matcher(line);
+      if (m.matches()) return m.group(2);
+    }
+    return null;
+  }
+
   static boolean slugOk(String slug) {
     return slug != null && SLUG.matcher(slug).matches() && !slug.contains("..");
   }
@@ -160,7 +171,7 @@ final class Posts {
    * Reads a Markdown file from anywhere. name is its file name (the fallback for the address and the title);
    * today is used when it has no date.
    */
-  static Parsed fromFile(String name, String src, String today) {
+  static Parsed fromFile(String name, String src, String today, Map<String, String> documents) {
     List<String> notes = new ArrayList<>();
     String text = src.replace("\r\n", "\n").replace('\r', '\n').replace("\u0000", "");
     Map<String, Object> data = new LinkedHashMap<>();
@@ -173,10 +184,16 @@ final class Posts {
       readToml(t.group(1), data);
       text = text.substring(t.end());
     } else if (text.startsWith("\uFEFF")) text = text.substring(1);
-    text = cleanSiyuan(text, notes);
 
     String stem = name.replaceAll("^.*/", "").replaceAll("\\.(md|markdown|txt)$", "");
     String title = Text.line(first(data, "title"), 120);
+    String slug = first(data, "slug");
+    if (slug.isEmpty()) {
+      String link = first(data, "permalink", "url").replaceAll("/+$", "");
+      if (!link.isEmpty()) slug = link.replaceAll("^.*/", "").replaceAll("\\.html?$", "");
+    }
+    if (!slugOk(slug)) slug = slugOk(stem) ? stem : slugify(stem.isEmpty() ? title : stem);
+    text = cleanSiyuan(text, notes, documents, slug, siyuanId(extra));
     /* a file that starts with "# Title" (Obsidian, SiYuan, Typora): that is the title */
     Matcher h1 = Pattern.compile("\\A\\s*# +(.+?)\\s*#*\\s*(?:\\n|\\z)").matcher(text);
     if (h1.find() && (title.isEmpty() || Text.line(h1.group(1), 120).equals(title))) {
@@ -202,12 +219,6 @@ final class Posts {
     String cover = Text.line(first(data, "cover", "image", "banner", "thumbnail", "featured_image", "featuredImage", "og_image"), 210);
     boolean draft = "true".equals(first(data, "draft")) || "false".equals(first(data, "published")) || "draft".equalsIgnoreCase(first(data, "status"));
     boolean comments = !"false".equals(first(data, "comments", "comment"));
-    String slug = first(data, "slug");
-    if (slug.isEmpty()) {
-      String link = first(data, "permalink", "url").replaceAll("/+$", "");
-      if (!link.isEmpty()) slug = link.replaceAll("^.*/", "").replaceAll("\\.html?$", "");
-    }
-    if (!slugOk(slug)) slug = slugOk(stem) ? stem : slugify(stem.isEmpty() ? title : stem);
     if (text.length() > MAX_BODY) throw new Http.Fail(400, "too_long", name + "：正文太长了（最多 50 万字）");
     String body = text.strip();
     if (YAML.matcher(body).find()) body = "\u200b" + body; /* never mistaken for settings */
@@ -224,7 +235,8 @@ final class Posts {
   private static final Pattern CODE = Pattern.compile(
       "(?ms)^[ \\t]*(\\x60{3,}|~{3,})[^\\n]*\\n.*?^[ \\t]*\\1[ \\t]*$|\\x60[^\\x60\\n]+\\x60");
   private static final Pattern REFERENCE = Pattern.compile(
-      "\\(\\(\\d{14}-[0-9a-z]{7}(?:\\s+[\"']([^\"'\\n]*)[\"'])?\\)\\)|\\[([^\\]\\n]*)\\]\\(siyuan://[^)\\s]*\\)");
+      "\\(\\((\\d{14}-[0-9a-z]{7})(?:[ \\t]+(?:\"([^\"\\n]*)\"|'([^'\\n]*)'))?\\)\\)"
+      + "|(?<!!)\\[([^\\]\\n]*)\\]\\(<?siyuan://blocks/(\\d{14}-[0-9a-z]{7})(?:[?#][^)\\s>]*)?>?\\)");
   private static final Pattern QUERY = Pattern.compile("(?m)^[ \\t]*\\{\\{[^}\\n]*\\}\\}[ \\t]*$");
 
   /** Neither references nor pictures in example code belong to the imported article. */
@@ -239,7 +251,8 @@ final class Posts {
     return out.append(transform.apply(text.substring(last))).toString();
   }
 
-  private static String cleanSiyuan(String text, List<String> notes) {
+  private static String cleanSiyuan(String text, List<String> notes, Map<String, String> documents,
+                                    String slug, String source) {
     String unresolved = "未命名的思源块引用保留了原标记，发布前请补充文字";
     String query = "思源动态查询已保留，发布前请替换成查询结果";
     return prose(text, part -> {
@@ -249,8 +262,19 @@ final class Posts {
           .replaceAll("(?m)^[ \\t]*(?:\\{\\{\\{(?:row|col)|\\}\\}\\})[ \\t]*$\\n?", "");
       if (QUERY.matcher(cleaned).find() && !notes.contains(query)) notes.add(query);
       return REFERENCE.matcher(cleaned).replaceAll(m -> {
-        String label = m.group(1) != null ? m.group(1) : m.group(2);
-        if (label != null && !label.isBlank()) return Matcher.quoteReplacement(label);
+        String id = m.group(1) != null ? m.group(1) : m.group(5);
+        String label = m.group(4) != null ? m.group(4) : m.group(2) != null ? m.group(2) : m.group(3);
+        label = label == null ? "" : label.strip();
+        String target = documents.get(id);
+        if (target != null && !target.isEmpty() && !target.equals(slug) && !id.equals(source)
+            && !label.contains("[") && !label.contains("]")) {
+          return Matcher.quoteReplacement("[[" + target + (label.isEmpty() ? "" : "|" + label) + "]]");
+        }
+        if (!label.isEmpty()) {
+          String note = "部分思源链接未匹配到唯一的其他文章，已保留显示文字";
+          if (!notes.contains(note)) notes.add(note);
+          return Matcher.quoteReplacement(label);
+        }
         if (!notes.contains(unresolved)) notes.add(unresolved);
         return Matcher.quoteReplacement(m.group());
       });
