@@ -21,6 +21,7 @@ final class AdminConfig {
   final Set<String> origins;
   final String siteUrl;
   final String ownerName;
+  final String weeklyKey;
   final String adminHash;
   final String totpSecret;
   final boolean cookieSecure;
@@ -39,6 +40,9 @@ final class AdminConfig {
     siteUrl = origins.isEmpty() ? "" : origins.iterator().next();
     ownerName = p.str("owner.name", "作者");
     if (ownerName.isEmpty() || ownerName.length() > 40) p.problems.add("owner.name 要填，最多 40 个字");
+    weeklyKey = p.str("weekly.token", "");
+    if (!weeklyKey.isEmpty() && !weeklyKey.matches("[A-Za-z0-9_-]{43,128}"))
+      p.problems.add("weekly.token 请使用 openssl rand -hex 32 生成，留空关闭");
     adminHash = p.str("admin.passwordHash", "");
     if (!adminHash.startsWith("pbkdf2-sha256$")) p.problems.add("admin.passwordHash 没有填写（用 hash-password 生成）");
     totpSecret = p.str("admin.totpSecret", "").replace(" ", "").toUpperCase();

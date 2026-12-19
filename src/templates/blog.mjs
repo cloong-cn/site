@@ -112,9 +112,62 @@ ${note ? `<p class="now-note">${esc(note)}</p>` : ''}
 </section>`;
 }
 
-export function blogHomePage(cfg, ctx, posts, tags) {
+export const WEEKLY = '/blog/series/ai-weekly/';
+export const isWeekly = (post) => post.series === 'AI 周报';
+
+function issueName(post) {
+  return esc(post.title.replace(/^AI 周报 · \d+ 第 \d+ 周｜/, ''));
+}
+
+function weeklyLink(ctx, issues) {
+  if (!issues.length) return '';
+  return `<a class="weekly-link" href="${ctx.href(WEEKLY)}">
+<svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M2 9v2m4-6v10m4-13v16m4-12v8m4-5v2"/></svg>
+<strong>AI 周报</strong><span>${issueName(issues[0])}</span><small>共 ${issues.length} 期</small>${icon.arrow}</a>`;
+}
+
+function waves() {
+  const lines = Array.from({ length: 24 }, (_, n) =>
+    `<path d="M0 ${146 + n * 3} C155 ${244 - n * 4} 205 ${-88 + n * 14} 330 ${122 + n * 4} S477 ${285 - n * 12} 570 ${63 + n * 5}"/>`);
+  return `<svg class="weekly-wave" viewBox="0 0 540 300" fill="none" aria-hidden="true">
+<defs><linearGradient id="spectrum"><stop stop-color="#408eff" stop-opacity="0"/><stop offset=".46" stop-color="#8fe9ff"/><stop offset="1" stop-color="#877aff"/></linearGradient></defs>
+<g stroke="url(#spectrum)" stroke-opacity=".68">${lines.join('')}</g>
+<g fill="#c0e8ff"><circle cx="370" cy="56" r="2"/><circle cx="463" cy="104" r="1.6"/><circle cx="229" cy="234" r="2"/><circle cx="180" cy="57" r="1.5"/><circle cx="420" cy="245" r="1.3"/></g>
+</svg>`;
+}
+
+export function weeklyPage(cfg, ctx, issues) {
+  const [latest, ...past] = issues;
+  const description = '每周整理 AI 领域的新工具、研究与实践。';
+  return {
+    path: WEEKLY, title: 'AI 周报', description, bodyClass: 'blog weekly',
+    body: `${pageTop(cfg, ctx, 'blog')}
+<main id="main" class="page-main"><div class="container">
+<header class="weekly-head">
+<a class="back" href="${ctx.href(BLOG)}">${icon.back} 博客</a>
+<h1 class="bh-title">AI 周报<small>共 ${issues.length} 期</small></h1>
+<p class="bh-lead">${description}</p>
+</header>
+<a class="feature weekly-latest" href="${ctx.href(`${BLOG}${latest.slug}/`)}">
+${waves()}
+<div class="feature-meta"><strong>最新一期</strong><time class="num">${ymd(latest.date)}</time></div>
+<h2 class="feature-title">${issueName(latest)}</h2>
+<p class="feature-desc">${esc(latest.description)}</p>
+<span class="feature-foot">阅读本期 ${icon.arrow}</span>
+</a>
+${past.length ? `<section class="weekly-past"><h2>往期回顾</h2>
+<ol>${past.map(p => `<li><a href="${ctx.href(`${BLOG}${p.slug}/`)}">
+<time class="num">${ymd(p.date)}</time><div><h3>${issueName(p)}</h3>
+<p>${esc(p.description)}</p></div>${icon.arrow}</a></li>`).join('')}</ol></section>` : ''}
+<div class="archive-foot">${footer(cfg, ctx)}</div>
+</div></main>`,
+    scripts: ['site-core.js'],
+  };
+}
+
+export function blogHomePage(cfg, ctx, posts, tags, issues = []) {
   const lead = cfg.blog?.lead || '';
-  const first = posts.find((p) => p.pinned) || posts[0];
+  const first = posts.find((p) => p.pinned) || posts[0] || issues[0];
   const archiveHref = ctx.href(ARCHIVE);
   return {
     path: BLOG,
@@ -148,6 +201,7 @@ ${icon.search}<label class="sr-only" for="bh-q">搜索文章</label>
 ${first ? feature(first, ctx) : '<p class="empty">第一篇文章即将发布。</p>'}
 ${now(cfg, ctx)}
 </div>
+${weeklyLink(ctx, issues)}
 ${posts.length > 1 ? recentPosts(posts, first, tags, ctx) : ''}
 
 <div class="archive-foot">${footer(cfg, ctx, '<a href="https://open-meteo.com/" target="_blank" rel="noopener">天气数据 Open-Meteo</a>')}</div>
@@ -287,7 +341,7 @@ export function postPage(cfg, ctx, post, older, newer) {
 <main id="main" class="page-main">
 <article class="article" ${resources} data-share-title="${esc(post.title)}" data-share-desc="${esc(post.description)}" data-share-date="${esc(longDate(post.date))}" data-share-site="${esc(`${cfg.brand || cfg.name} 的博客`)}">
 ${toc.length ? '<span class="orbit-tip" aria-hidden="true">右侧轻点目录 · 上下滑动换章</span>' : ''}
-<a class="back" href="${ctx.href(BLOG)}">${icon.back} 博客</a>
+<a class="back" href="${ctx.href(isWeekly(post) ? WEEKLY : BLOG)}">${icon.back} ${isWeekly(post) ? 'AI 周报' : '博客'}</a>
 <div class="article-bar"><p class="article-meta"><time datetime="${ymd(post.date)}">${longDate(post.date)}</time>${post.updated ? `<span>更新于 <time datetime="${ymd(post.updated)}">${longDate(post.updated)}</time></span>` : ''}<span>约 ${wan(post.words || 0)}</span><span>阅读约 ${post.minutes} 分钟</span></p>${shareButton()}</div>
 <h1 class="article-title" id="article-title">${esc(post.title)}</h1>
 ${post.description ? `<p class="article-lead">${esc(post.description)}</p>` : ''}
@@ -486,6 +540,7 @@ export function adminPage(cfg, ctx) {
 <button type="button" data-filter="all" aria-pressed="true">全部</button>
 <button type="button" data-filter="draft" aria-pressed="false">草稿</button>
 <button type="button" data-filter="published" aria-pressed="false">已发布</button>
+<button type="button" data-filter="weekly" aria-pressed="false">AI 周报</button>
 <button type="button" data-filter="trash" aria-pressed="false">回收站</button>
 </div>
 <label class="search admin-search">${icon.search}<span class="sr-only">搜索文章</span><input type="search" placeholder="搜索标题、标签或网址" data-post-search autocomplete="off"></label>

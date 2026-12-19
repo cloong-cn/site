@@ -18,10 +18,10 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Everything behind the sign-in, under {admin.path}/api/ — a secret address set only on the server, so the page and
+ * Admin routes under {admin.path}/api/ — a secret address set only on the server, so the page and
  * this API cannot even be found from outside. Only you use it: sign in with the password and the six-digit code from
  * your phone, then write and publish articles, moderate comments, edit the home page, roll back a release and get the
- * backups.
+ * backups. The optional import/ai-weekly endpoint has a separate draft-only bearer token.
  *
  * <pre>
  * POST login {password, code}   POST logout   GET me
@@ -76,6 +76,10 @@ final class Admin implements HttpHandler {
       if (!path.startsWith(base + "/")) throw new Http.Fail(404, "not_found", "没有这个地址");
       String route = path.substring(base.length() + 1);
       String method = x.getRequestMethod();
+      if (route.equals("import/ai-weekly")) {
+        Weekly.receive(x, cfg.weeklyKey, store, limiter);
+        return;
+      }
       if (route.equals("login")) {
         login(x, method);
         return;

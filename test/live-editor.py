@@ -141,6 +141,18 @@ def exercise_import(page, url):
     assert not errors, errors
 
 
+def exercise_weekly(page, url):
+    sample = dict(slug='ai-weekly-sample', title='周报筛选测试', body='示例', date='2026-12-18',
+                  extra=['series: AI 周报'], tags=['AI', '每周速报'])
+    assert page.request.post(url + 'api/posts/save', data=sample).ok
+    page.goto(url + '#/posts')
+    page.locator('[data-post-filter] [data-filter=weekly]').click()
+    expect(page.locator('[data-post-list] .pi-title')).to_have_text(['周报筛选测试'])
+    assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+    page.locator('[data-post-filter] [data-filter=all]').click()
+    assert page.locator('[data-post-list] .pi-title').count() > 1
+
+
 if __name__ == '__main__':
     with socket.socket() as port:
         port.bind(('127.0.0.1', 0))
@@ -162,6 +174,9 @@ if __name__ == '__main__':
             review = browser.new_page(viewport={'width': 390, 'height': 844})
             review.set_default_timeout(6000)
             exercise_import(review, f'http://127.0.0.1:{number}/_admin/')
+            weekly = browser.new_page(viewport={'width': 360, 'height': 800})
+            weekly.set_default_timeout(6000)
+            exercise_weekly(weekly, f'http://127.0.0.1:{number}/_admin/')
             browser.close()
         print('Live editor checks passed')
     finally:

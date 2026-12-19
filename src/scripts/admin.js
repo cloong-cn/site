@@ -295,7 +295,7 @@
       drawPosts();
     }, function (err) { note(err.message, 'error'); });
   }
-  /* the list, narrowed by the tabs (全部 / 草稿 / 已发布 / 回收站) and the search box. In the trash a row does not open
+  /* the list, narrowed by the tabs (全部 / 草稿 / 已发布 / AI 周报 / 回收站) and the search box. In the trash a row does not open
      the editor: it offers 恢复 and 彻底删除 instead */
   function drawPosts() {
     var list = $('[data-post-list]');
@@ -303,6 +303,7 @@
     var trash = postFilter === 'trash';
     list.textContent = '';
     allPosts.filter(function (p) {
+      if (postFilter === 'weekly' && fromExtra(p.extra, 'series') !== 'AI 周报') return false;
       if (postFilter === 'draft' && p.state !== 'draft') return false;
       if (postFilter === 'published' && p.state === 'draft') return false;
       return !q || (p.title + ' ' + (p.tags || []).join(' ') + ' ' + p.slug).toLowerCase().indexOf(q) >= 0;

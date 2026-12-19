@@ -35,7 +35,7 @@ yourname.dev {
 		}
 	}
 
-	# 后台：只在这个秘密地址。页面是构建出来的 _admin/index.html，接口转给后台服务（都要先登录：密码 + 手机验证码）。
+	# 后台：只在这个秘密地址。页面是构建出来的 _admin/index.html，接口转给后台服务（编辑操作需密码和手机验证码，可选的周报接口单独验证令牌）。
 	# 图片最多 25 MB、导入的 zip 最多 300 MB，处理完才回答，所以等得久一些
 	redir /ADMIN_PATH /ADMIN_PATH/ permanent
 	handle /ADMIN_PATH/ {

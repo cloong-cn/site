@@ -76,7 +76,7 @@ export async function createAdminMock({ root }) {
   const state = (p) => (!p.live ? 'draft' : JSON.stringify(p.live) !== JSON.stringify(p.post) ? 'changed' : 'published');
   const listItem = (p) => ({
     id: p.id, slug: p.post.slug, title: p.post.title, date: p.post.date, tags: p.post.tags, words: words(p.post.body),
-    liveSlug: p.live?.slug || null,
+    liveSlug: p.live?.slug || null, extra: p.post.extra,
     siyuanId: p.post.extra.map(line => /^siyuanId\s*[:=]\s*(["']?)(\d{14}-[a-z0-9]{7})\1\s*$/.exec(line)).find(Boolean)?.[2],
     state: state(p), updated: p.updated, publishAt: p.publishAt, ...(p.deleted ? { deleted: p.deleted } : {}),
   });

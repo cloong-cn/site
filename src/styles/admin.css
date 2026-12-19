@@ -46,7 +46,11 @@ a.pane-action { display: inline-flex; align-items: center; }
 
 /* ---------- article list ---------- */
 .list-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; margin-top: 24px; }
-.list-tools .admin-filter { margin-top: 0; }
+.list-tools .admin-filter { margin-top: 0; max-width: 100%; overflow-x: auto; scrollbar-width: none; }
+.list-tools .admin-filter button { flex: none; white-space: nowrap; }
+@media (max-width: 440px) {
+  .list-tools .admin-filter.seg button { padding: 0 7px; }
+}
 .list-tools .admin-search { flex: 1; min-width: 220px; margin-top: 0; }
 .admin-search { margin-top: 24px; }
 .post-list { margin-top: 12px; }

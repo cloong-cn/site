@@ -66,6 +66,8 @@ final class Sqlite extends Db.Conn {
         } else if (app != APP_ID || version != 1) {
           throw new IOException("不是本站数据库或版本不兼容，请检查 db.file");
         }
+        // Also initialize existing v1 files. The receipt is independent of article retention.
+        c.query("CREATE TABLE IF NOT EXISTS weekly_receipt (digest TEXT PRIMARY KEY) STRICT");
         c.query("COMMIT");
       } catch (IOException | RuntimeException e) {
         c.query("ROLLBACK");

@@ -33,6 +33,8 @@ SET ROLE blog_owner;
 
 -- ---------------------------------------------------------------- 文章
 
+CREATE TABLE blog.weekly_receipt (digest text PRIMARY KEY);
+
 -- 每篇文章一行：后台编辑器里正在写的样子（自动保存的就是这一份）
 CREATE TABLE blog.post (
   id                 bigint      GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -149,6 +151,7 @@ GRANT INSERT (post, parent_id, author_name, email, website, content, ip_hash, us
 GRANT INSERT (ip, kind, method, path, user_agent, username) ON blog.trap_hit TO blog_web;
 
 -- 后台：文章、主页和图集随便改；评论能读、审核、回复、删除，文章改网址时评论跟着走；假后台的记录能看、能清
+GRANT SELECT, INSERT ON blog.weekly_receipt TO blog_admin;
 GRANT SELECT, INSERT, UPDATE, DELETE ON blog.post, blog.post_revision, blog.site_revision, blog.album TO blog_admin;
 GRANT SELECT, DELETE ON blog.comment TO blog_admin;
 GRANT INSERT (post, parent_id, author_name, content, status, is_owner, approved_at) ON blog.comment TO blog_admin;

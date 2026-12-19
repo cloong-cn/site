@@ -166,6 +166,8 @@ sudo -u blog-comments env LANG=C.UTF-8 java -jar /opt/blog/blog-server.jar comme
 sudo -u blog env LANG=C.UTF-8 java -jar /opt/blog/blog-server.jar admin check --config /etc/blog/admin.properties
 ```
 
+可选的 [AI 周报自动收稿](weekly.md)默认关闭。已有 PostgreSQL 库启用收稿前需要执行 [周报迁移脚本](../server/upgrade-weekly.sql)。
+
 ## 5. 启动服务
 
 ```bash
@@ -248,10 +250,11 @@ sudo systemctl start blog-comments blog-admin blog-backup.timer
 在仓库根目录运行以下命令。存储测试使用临时 SQLite 文件，覆盖草稿、定时发布、版本冲突、事务回滚、图集和回收站。
 
 ```bash
-node --test test/siyuan.test.mjs
+node --test test/*.mjs
 sh server/build.sh
 sh server/sqlite-driver.sh
-javac -encoding UTF-8 -cp server/build/blog-server.jar -d server/build/test server/test/StorageTest.java server/test/ImportTest.java
+javac -encoding UTF-8 -cp server/build/blog-server.jar -d server/build/test server/test/*.java
+java -ea -cp server/build/blog-server.jar:server/build/test blog.server.WeeklyTest
 java -ea -cp server/build/blog-server.jar:server/build/test blog.server.ImportTest
 java -ea -cp server/build/blog-server.jar:server/build/test blog.server.StorageTest
 ```

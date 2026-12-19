@@ -61,7 +61,9 @@ final class Store {
       m.put("id", num(row.get("id")));
       m.put("slug", row.get("slug"));
       m.put("liveSlug", row.get("live_slug"));
-      String source = Posts.siyuanId(strings(row.get("extra")));
+      List<String> extra = strings(row.get("extra"));
+      m.put("extra", extra);
+      String source = Posts.siyuanId(extra);
       if (source != null) m.put("siyuanId", source);
       m.put("title", row.get("title"));
       m.put("date", row.get("date"));
@@ -161,9 +163,7 @@ final class Store {
         long postId = id;
         int newVersion;
         if (id == 0) {
-          Db.Rows r = c.query("INSERT INTO post (slug, title, date, tags, description, cover, comments, body, extra, words)"
-              + " VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id, version",
-              p.slug(), p.title(), p.date(), Json.write(p.tags()), p.description(), p.cover(), p.comments(), p.body(), Json.write(p.extra()), p.words());
+          Db.Rows r = insertPost(c, p);
           postId = Long.parseLong(r.get(0, "id"));
           newVersion = Integer.parseInt(r.get(0, "version"));
         } else {
@@ -183,6 +183,33 @@ final class Store {
       if ("23505".equals(e.state)) throw new Http.Fail(409, "slug_taken", "已经有一篇文章用了这个网址（/blog/" + p.slug() + "/），换一个");
       throw e;
     }
+  }
+
+  private static Db.Rows insertPost(Db.Conn c, Posts.Post p) {
+    return c.query("INSERT INTO post (slug, title, date, tags, description, cover, comments, body, extra, words)"
+        + " VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id, version",
+        p.slug(), p.title(), p.date(), Json.write(p.tags()), p.description(), p.cover(), p.comments(), p.body(), Json.write(p.extra()), p.words());
+  }
+
+  /** A receipt survives renames, edits and deletion. A failed insert rolls it back too. */
+  boolean addWeekly(String digest, Posts.Post draft) {
+    try {
+      return db.tx(c -> {
+        if (c.query("INSERT INTO weekly_receipt (digest) VALUES ($1) ON CONFLICT (digest) DO NOTHING RETURNING digest",
+            digest).size() == 0) return false;
+        if (taken(c, draft.slug(), 0)) throw weeklyConflict();
+        long id = Long.parseLong(insertPost(c, draft).get(0, "id"));
+        revision(c, id, draft, "import");
+        return true;
+      });
+    } catch (Db.Failure e) {
+      if ("23505".equals(e.state)) throw weeklyConflict();
+      throw e;
+    }
+  }
+
+  private static Http.Fail weeklyConflict() {
+    return new Http.Fail(409, "week_taken", "这一周已有文章，请人工核对，不会覆盖");
   }
 
   private long now(Db.Conn c) {
