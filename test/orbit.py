@@ -46,18 +46,58 @@ def exercise(page, base):
     box = rail.locator('.orbit-window').bounding_box()
     x, y = box['x'] + 95, box['y'] + box['height'] / 2
     page.mouse.move(x, y)
+
+    # A short drag from halfway through a chapter previews the next one
+    # proportionally. Releasing without changing chapters preserves our place.
+    page.evaluate('scrollBy(0, 300)')
+    start = page.evaluate('scrollY')
+    distance = rail.locator('[data-outline="13"]').evaluate("""a => {
+        const heading = document.getElementById(decodeURIComponent(a.hash.slice(1)))
+        return heading.getBoundingClientRect().top - parseFloat(getComputedStyle(heading).scrollMarginTop)
+    }""")
+    page.mouse.down()
+    page.mouse.move(x, y - 15, steps=3)
+    page.wait_for_function('y => scrollY > y', arg=start + distance * .25)
+    assert page.evaluate('scrollY') < start + distance * .4
+    page.mouse.up()
+    page.wait_for_selector('.orbit-toc.is-turning', state='detached')
+    assert abs(page.evaluate('scrollY') - start) < 1
+    check(12)
+
+    # One notch produces intermediate scroll positions before landing on the heading.
+    page.evaluate("""() => {
+        window.samples = [scrollY]
+        window.record = () => samples.push(scrollY)
+        addEventListener('scroll', record)
+    }""")
     page.mouse.wheel(0, 100)
     page.wait_for_selector('.orbit-toc.is-turning')
     assert not page.locator('.orbit-wheel').count()
     assert rail.locator('.orbit-window').evaluate("v => getComputedStyle(v).opacity") == '1'
     page.wait_for_selector('.orbit-toc.is-turning', state='detached')
     check(13)
+    samples = page.evaluate("() => { removeEventListener('scroll', record); return samples }")
+    assert len(set(samples)) > 4 and samples == sorted(samples), samples
+    assert abs(page.evaluate('scrollY') - start - distance) < 1
+
+    page.mouse.move(x, y)
     page.mouse.down()
     page.mouse.move(x, y + 92, steps=8)
     page.mouse.up()
     page.wait_for_selector('.orbit-toc.is-turning', state='detached')
     check(11)
     assert page.evaluate('location.hash') == rail.locator('[aria-current]').evaluate('a => a.hash')
+
+    # A wheel event over the article cancels any pending movement from the dial.
+    page.mouse.wheel(0, 100)
+    page.wait_for_selector('.orbit-toc.is-turning')
+    page.mouse.move(300, y)
+    page.mouse.wheel(0, -100)
+    page.wait_for_selector('.orbit-toc.is-turning', state='detached')
+    page.wait_for_timeout(100)
+    stopped = page.evaluate('scrollY')
+    page.wait_for_timeout(450)
+    assert page.evaluate('scrollY') == stopped
 
     # The straight outline scrolls independently. Returning to the arc restores the marker.
     page.set_viewport_size({'width': 1024, 'height': 680})

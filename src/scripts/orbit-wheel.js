@@ -30,7 +30,8 @@
     }
 
     var drag, suppress, frame, idle, dismiss, previous;
-    var height, position, target, selected, changed, settling, compact;
+    var height, position, target, selected, initial, settling, compact;
+    var filtered, offset, dismissAt;
     var first = 0, after = 0, turning = false;
     function active() { return turning; }
     function clamp(n) { return Math.max(0, Math.min(end, n)); }
@@ -38,7 +39,7 @@
     /* Project the labels onto the original arc. Compress and fade distant
        titles as they rotate away, leaving the marker fixed at the centre. */
     function paint() {
-      if (!compact) return actions.paint(position, selected);
+      if (!compact) return actions.paint(position + offset, selected);
       var radius = height / 2;
       var angle = Math.min(.54, actions.step / radius);
       var range = 1 / angle;
@@ -62,28 +63,32 @@
         label.classList.toggle('is-centered', i === selected);
       }
     }
-    function select(i) {
-      if (selected === i) return;
-      selected = i;
-      changed = true;
-      actions.preview(i);
-    }
     function tick(now) {
       frame = 0;
-      var dt = Math.max(1, Math.min(64, now - previous));
+      var dt = Math.max(1, Math.min(48, now - previous));
       previous = now;
-      /* Time-based damping gives the same feel at 60 and 120 Hz. A small
-         dead band stops hand tremor from toggling adjacent sections. */
-      position += (target - position) * (1 - Math.exp(-dt / 54));
-      if (Math.abs(target - position) < .003 || reduce.matches) position = target;
-      /* When catching up with a page scroll, never preview a chapter behind
-         the reader just because the marker is still on its way. */
-      if (!settling && Math.abs(position - selected) >= .55 && (target - selected) * (position - selected) > 0) {
-        select(clamp(Math.round(position)));
+      /* Critically damped motion starts gently and retargets without queuing
+         scrolls. Integrate both stages with the same frame interval. */
+      var t = dt / (drag ? 40 : 50), decay = Math.exp(-t);
+      position = target + (position - target + (filtered - target) * t) * decay;
+      filtered = target + (filtered - target) * decay;
+      offset *= decay;
+      var done = reduce.matches || (Math.abs(position - target) < .0005 &&
+        Math.abs(filtered - target) < .0005 && Math.abs(offset) < .0005);
+      if (done) {
+        position = filtered = target;
+        offset = 0;
       }
-      if (reduce.matches) position = selected;
+      if (Math.abs(position - selected) >= .55 || (settling && done)) selected = clamp(Math.round(position));
+      if (reduce.matches) position = filtered = selected;
+      actions.preview(clamp(position), selected);
       paint();
-      if (!reduce.matches && position !== target) frame = requestAnimationFrame(tick);
+      if (!done) frame = requestAnimationFrame(tick);
+      else if (settling) {
+        if (selected !== initial) actions.commit(selected);
+        if (compact && now < dismissAt) dismiss = setTimeout(reset, dismissAt - now);
+        else reset();
+      }
     }
     function animate() {
       if (frame) return;
@@ -91,16 +96,18 @@
       frame = requestAnimationFrame(tick);
     }
     function begin() {
-      clearTimeout(dismiss);
+      if (dismiss) reset();
       if (picker) {
         picker.classList.remove('is-settling');
         veil.classList.remove('is-settling');
       }
       if (!active()) {
         turning = true;
-        selected = actions.current();
-        position = target = selected;
+        initial = selected = actions.current();
+        position = filtered = target = selected;
         compact = !!toggle.offsetWidth;
+        var marker = actions.start();
+        offset = compact ? 0 : marker - selected;
         if (compact) {
           if (!picker) makePicker();
           toggle.classList.add('is-turning');
@@ -108,7 +115,6 @@
           height = picker.clientHeight;
         } else {
           rail.classList.add('is-turning');
-          position = actions.start();
         }
         paint();
       }
@@ -119,18 +125,14 @@
       target = limit + .32 * Math.tanh(excess);
       animate();
     }
-    function commit() {
-      if (changed) actions.commit(selected);
-      changed = false;
-    }
     function reset() {
       drag = null;
       if (!active()) return;
       clearTimeout(idle);
       clearTimeout(dismiss);
+      dismiss = 0;
       cancelAnimationFrame(frame);
       frame = 0;
-      commit();
       turning = false;
       if (compact) {
         picker.remove();
@@ -149,10 +151,8 @@
         veil.classList.add('is-settling');
       }
       target = clamp(Math.round(target));
-      select(target);
-      commit();
+      dismissAt = performance.now() + (reduce.matches ? 100 : 340);
       animate();
-      dismiss = setTimeout(reset, reduce.matches ? 100 : 340);
     }
 
     function down(e) {
@@ -206,6 +206,16 @@
         e.preventDefault();
         e.stopImmediatePropagation();
       }, true);
+    });
+    /* Give control back immediately when scrolling or clicking outside the dial. */
+    window.addEventListener('wheel', function (e) {
+      if (active() && !e.defaultPrevented) reset();
+    }, { passive: true });
+    window.addEventListener('pointerdown', function (e) {
+      if (active() && !toggle.contains(e.target) && !view.contains(e.target)) reset();
+    }, true);
+    window.addEventListener('keydown', function (e) {
+      if (active() && /^(ArrowUp|ArrowDown|PageUp|PageDown|Home|End|Escape| |Enter)$/.test(e.key)) reset();
     });
     window.addEventListener('blur', reset);
     return { active: active, reset: reset };

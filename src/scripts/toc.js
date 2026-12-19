@@ -23,20 +23,46 @@
   function setAnchor(i) {
     try { history.replaceState(null, '', i ? links[i].hash : location.pathname + location.search); } catch (e) { /* local file */ }
   }
-  function scrollToItem(i, scrubbing) {
+  function scrollToItem(i) {
     var target = heads[i];
     if (!target) return;
     /* Long native scrolls can take well over a second on a code-heavy post. */
-    var distance = scrubbing ? 0 : (i ? target.getBoundingClientRect().top - 88 : -window.scrollY);
-    var behavior = scrubbing || reduce.matches || Math.abs(distance) > window.innerHeight ? 'instant' : 'smooth';
+    var distance = i ? target.getBoundingClientRect().top - 88 : -window.scrollY;
+    var behavior = reduce.matches || Math.abs(distance) > window.innerHeight ? 'instant' : 'smooth';
     pinned = i;
     if (ctl) ctl.set(i);
     clearTimeout(unpinTimer);
     unpinTimer = setTimeout(release, behavior === 'instant' ? 120 : 650);
     if (i === 0) window.scrollTo({ top: 0, behavior: behavior });
     else target.scrollIntoView({ block: 'start', behavior: behavior });
-    if (!scrubbing) setAnchor(i);
+    setAnchor(i);
     schedule();
+  }
+  /* The first stop is the actual reading position, even halfway through a
+     chapter. A small turn and release should take the reader right back. */
+  var origin, originY, margin;
+  function startTurn() {
+    release();
+    cancelAnimationFrame(slide);
+    origin = reading;
+    originY = window.scrollY;
+    margin = parseFloat(getComputedStyle(heads[1]).scrollMarginTop) || 0;
+    return position;
+  }
+  function stopY(i, y, limit) {
+    if (i === origin) return originY;
+    if (!i) return 0;
+    return Math.min(limit, y + heads[i].getBoundingClientRect().top - margin);
+  }
+  function scrub(index, selected) {
+    /* Read only the two neighbouring headings. Lazy media and code blocks
+       can change their offsets while moving through a long article. */
+    var y = window.scrollY, limit = document.documentElement.scrollHeight - window.innerHeight;
+    var lo = Math.floor(index), hi = Math.ceil(index);
+    var start = stopY(lo, y, limit);
+    var next = lo === hi ? start : start + (stopY(hi, y, limit) - start) * (index - lo);
+    reading = selected;
+    if (Math.abs(next - y) >= .5) window.scrollTo({ top: next, behavior: 'instant' });
   }
   function jump(e, i) {
     if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button) return;
@@ -97,12 +123,12 @@
     wheel = Site.orbitWheel(rail, toggle, links, {
       step: step,
       current: function () { return reading; },
-      start: function () { cancelAnimationFrame(slide); return position; },
+      start: startTurn,
       paint: function (index, selected) {
         mark(selected);
         drawArc(index);
       },
-      preview: function (i) { scrollToItem(i, true); },
+      preview: scrub,
       commit: setAnchor,
       restore: function () {
         if (!isList()) follow(last);
@@ -280,8 +306,9 @@
   }
   function update() {
     raf = 0;
+    var turning = wheel && wheel.active();
     var line = 110, active = 0, pos = 0;
-    for (var i = 1; pinned < 0 && i < N; i++) {
+    for (var i = 1; !turning && pinned < 0 && i < N; i++) {
       if (!heads[i]) continue;
       var top = heads[i].getBoundingClientRect().top;
       if (top > line) {
@@ -297,8 +324,10 @@
     if (atEnd) { active = N - 1; pos = 0; }
     if (pinned >= 0) { active = pinned; pos = 0; }
     if (ctl) ctl.set(active + pos);
-    reading = active;
-    showSection(active);
+    if (!turning) {
+      reading = active;
+      showSection(active);
+    }
     if (!prose || !rail) return;
     var r = prose.getBoundingClientRect();
     var start = Math.max(0, window.scrollY + r.top - window.innerHeight * .5);
