@@ -266,6 +266,10 @@
     else if (pane === 'site') openSite();
     else if (pane === 'deploys') openDeploys();
     else if (pane === 'security') openSecurity();
+    if (pane !== 'editor' && was === 'editor') {
+      setMode('write');
+      destroyLive();
+    }
     if (pane !== 'editor' || was !== 'editor') window.scrollTo(0, 0);
   }
   window.addEventListener('hashchange', route);
@@ -408,7 +412,9 @@
   /* ================================================================ the editor */
   var ed = $('[data-editor]');
   var f = function (n) { return ed.elements.namedItem(n); };
-  var body = f('body');
+  /* Both editors expose value and selection offsets. Only copy back to the textarea
+     on mode changes: rebuilding its DOM on every keystroke is expensive for long posts. */
+  var source = f('body'), body = source;
   var frame = $('[data-ed-frame]');
   var SLUG = /^[\p{L}\p{N}][\p{L}\p{N}_.-]{0,119}$/u;
   /* the state of the article open in the editor. saved: the form as the server last took it (a JSON snapshot, to tell
@@ -468,7 +474,10 @@
     f('series').value = fromExtra(p.extra, 'series');
     f('updated').value = fromExtra(p.extra, 'updated');
     f('pinned').checked = fromExtra(p.extra, 'pinned') === 'true';
+    destroyLive();
     body.value = p.body || '';
+    body.setSelectionRange(0, 0);
+    source.scrollTop = 0;
     extraHint();
   }
 
@@ -490,14 +499,14 @@
 
   /* the bar above the editor follows the article: its state, what the publish button means now (发布, 更新上线, or
      nothing to do), and a word when the address has changed since it went up */
-  function buttons() {
+  function buttons(isDirty) {
     var badge = $('[data-ed-state]');
     var s = !st.id ? ['新文章', ''] : st.publishAt ? ['定时 ' + whenShort(st.publishAt), 'is-scheduled'] : STATE[st.state] || STATE.draft;
     badge.textContent = s[0];
     badge.className = 'cm-badge ' + s[1];
     badge.title = st.publishAt ? '将在 ' + whenText(st.publishAt) + ' 自动发布' : '';
     var pub = $('[data-ed-publish]');
-    var changed = dirty() || st.state === 'changed';
+    var changed = (isDirty == null ? dirty() : isDirty) || st.state === 'changed';
     pub.textContent = st.state === 'draft' ? '发布' : changed ? '更新上线' : '已发布';
     pub.disabled = st.state === 'published' && !changed;
     $('[data-ed-unpublish]').hidden = st.state === 'draft';
@@ -512,13 +521,14 @@
     slugNote.classList.toggle('is-error', st.blocked === 'slug');
   }
   /* the small line saying whether what is on screen is saved, being saved, or why it is not */
-  function status() {
+  function status(isDirty) {
+    if (isDirty == null) isDirty = dirty();
     var s = $('[data-ed-saved]');
     var text, cls = '';
     if (st.saving) text = '正在保存…';
     else if (st.blocked === 'changed') { text = '没有保存：别处保存过更新的版本'; cls = 'is-error'; }
-    else if (st.error && dirty()) { text = st.error; cls = 'is-error'; }
-    else if (dirty()) { text = !st.id && !f('title').value.trim() ? '写个标题后自动保存' : '有修改，马上自动保存'; cls = 'is-dirty'; }
+    else if (st.error && isDirty) { text = st.error; cls = 'is-error'; }
+    else if (isDirty) { text = !st.id && !f('title').value.trim() ? '写个标题后自动保存' : '有修改，马上自动保存'; cls = 'is-dirty'; }
     else text = st.savedAt ? '已保存 ' + clock(st.savedAt) : '';
     s.textContent = text;
     s.className = 'ed-saved ' + cls;
@@ -529,7 +539,10 @@
   function openEditor(id) {
     closeHistory();
     clearTimeout(saveTimer);
+    clearTimeout(keepTimer);
+    clearTimeout(countTimer);
     st = fresh();
+    destroyLive();
     setMode('write');
     $('[data-ed-more]').open = false;
     $('[data-ed-schedule-box]').hidden = true;
@@ -568,6 +581,7 @@
 
   /* a copy of what you type is kept in this browser until the server has it, in case the tab or the network goes */
   function afterLoad() {
+    defaultMode();
     buttons();
     status();
     count();
@@ -579,6 +593,7 @@
         try {
           var p = JSON.parse(saved.snap);
           fill(p);
+          defaultMode();
           if (Array.isArray(p.extra)) st.extra = p.extra;
           changed();
           preview();
@@ -588,25 +603,30 @@
     preview();
   }
 
-  var keepTimer = 0, saveTimer = 0, retryTimer = 0;
+  var countTimer = 0, keepTimer = 0, saveTimer = 0, retryTimer = 0;
   /* after every edit: a copy kept in this browser (0.6 s on), the preview, the word count, the pictures checked, and a
      save once the typing has paused for 2.5 s */
   function changed() {
     st.error = '';
-    buttons();
-    status();
+    var modified = dirty();
+    buttons(modified);
+    status(modified);
     clearTimeout(keepTimer);
     keepTimer = setTimeout(function () {
-      if (dirty()) store.set(localKey(), { snap: snap(), at: Date.now() });
+      var draft = snap();
+      if (draft !== st.saved) store.set(localKey(), { snap: draft, at: Date.now() });
     }, 600);
     schedulePreview();
     scheduleSave(2500);
     linesDirty = true;
     clearTimeout(scanTimer);
     scanTimer = setTimeout(scanImages, 600);
-    count();
+    clearTimeout(countTimer);
+    countTimer = setTimeout(count, 250);
   }
   ed.addEventListener('input', function (e) {
+    if (e.target === liveHost) return;
+    if (e.target === body && live) destroyLive();
     if (e.target === f('title') && !st.slugTouched && !st.id) f('slug').value = slugFrom(f('title').value);
     if (e.target === f('slug')) { st.slugTouched = true; if (st.blocked === 'slug') st.blocked = ''; }
     changed();
@@ -843,10 +863,20 @@
 
   /* ---------------------------------------------------- editing helpers */
   function edit(start, end, text, selStart, selEnd) {
+    text = text.replace(/\r\n?/g, '\n');
+    if (mode === 'live') {
+      live.replace(start, end, text, selStart, selEnd);
+      if (!manualMode && text.length > 1 && largeDocument(body.value)) {
+        setMode('write');
+        source.focus({ preventScroll: true });
+      }
+      return;
+    }
+    if (live) destroyLive();
     body.focus();
     body.setSelectionRange(start, end);
-    /* insertText keeps the browser's undo history (Ctrl+Z); setRangeText where it is not available */
-    if (!document.execCommand || !document.execCommand('insertText', false, text)) body.setRangeText(text, start, end, 'end');
+    /* Native insertText preserves undo, but can stall on multi-thousand-line pastes. */
+    if (text.length > 4096 || !document.execCommand || !document.execCommand('insertText', false, text)) body.setRangeText(text, start, end, 'end');
     body.setSelectionRange(start + (selStart == null ? text.length : selStart), start + (selEnd == null ? text.length : selEnd));
     changed();
   }
@@ -854,14 +884,14 @@
   function setText(next) {
     var old = body.value;
     if (old === next) return;
-    var a = 0, sel = body.selectionStart, top = body.scrollTop;
+    var a = 0, sel = body.selectionStart, top = source.scrollTop;
     while (a < old.length && a < next.length && old[a] === next[a]) a++;
     var b = 0;
     while (b < old.length - a && b < next.length - a && old[old.length - 1 - b] === next[next.length - 1 - b]) b++;
     edit(a, old.length - b, next.slice(a, next.length - b));
     var at = sel <= a ? sel : sel + (next.length - old.length);
-    body.setSelectionRange(at, at);
-    body.scrollTop = top;
+    selectText(at, at);
+    source.scrollTop = top;
   }
   /* what has to go before a block (picture, code) so it starts a paragraph of its own, not inside a list or a line */
   function blankBefore(at) {
@@ -954,8 +984,8 @@
     var text = moved.join('\n');
     var shift = moved[0].length - lines[0].length;
     edit(r[0], r[1], text);
-    if (!multi) body.setSelectionRange(Math.max(r[0], s + shift), Math.max(r[0], s + shift));
-    else body.setSelectionRange(r[0], r[0] + text.length);
+    if (!multi) selectText(Math.max(r[0], s + shift), Math.max(r[0], s + shift));
+    else selectText(r[0], r[0] + text.length);
   }
   /* Enter in a list or quote: the next line gets the same mark (the next number); on an empty item it ends */
   function continueList() {
@@ -1023,6 +1053,7 @@
   }
   /* where the caret is on screen: a hidden copy of the textarea, laid out the same, measured up to the caret */
   function caretAt(ta, pos) {
+    if (ta === body && mode === 'live') return live.caret(pos) || liveHost.getBoundingClientRect();
     var cs = getComputedStyle(ta), m = document.createElement('div');
     ['boxSizing', 'width', 'paddingTop', 'paddingRight', 'paddingBottom', 'paddingLeft', 'borderTopWidth', 'borderRightWidth', 'borderBottomWidth', 'borderLeftWidth',
       'fontFamily', 'fontSize', 'fontWeight', 'letterSpacing', 'lineHeight', 'tabSize', 'wordBreak'].forEach(function (k) { m.style[k] = cs[k]; });
@@ -1059,11 +1090,11 @@
       edit(start, end, it.slug + close);
     });
   }
-  body.addEventListener('input', function (e) { if (!e.isComposing) linkSuggest(); });
-  body.addEventListener('compositionend', linkSuggest);
-  body.addEventListener('blur', function () { setTimeout(acClose, 120); });
+  source.addEventListener('input', function (e) { if (!e.isComposing) linkSuggest(); });
+  source.addEventListener('compositionend', linkSuggest);
+  source.addEventListener('blur', function () { setTimeout(acClose, 120); });
   /* typing near the edge scrolls the text: the list follows the caret rather than closing */
-  body.addEventListener('scroll', function () { if (acBox && document.activeElement === body) linkSuggest(); });
+  source.addEventListener('scroll', function () { if (acBox && document.activeElement === body) linkSuggest(); });
   /* the keys, while a list is open: before the editor's own Enter (lists) and Tab (indent) */
   function acKeys(e) {
     if (!acBox || e.isComposing || e.keyCode === 229) return;
@@ -1071,7 +1102,7 @@
     else if (e.key === 'Enter' || e.key === 'Tab') { e.preventDefault(); e.stopImmediatePropagation(); var it = acItems[acSel], p = acPick; acClose(); p(it); }
     else if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); acClose(); }
   }
-  body.addEventListener('keydown', acKeys, true);
+  source.addEventListener('keydown', acKeys, true);
 
   /* tags: the ones already used, the part being typed narrowing them down */
   var tagInput = f('tags');
@@ -1106,7 +1137,8 @@
   tagInput.addEventListener('keydown', acKeys, true);
   window.addEventListener('resize', acClose);
 
-  body.addEventListener('keydown', function (e) {
+  source.addEventListener('keydown', editorKey);
+  function editorKey(e) {
     if (e.isComposing || e.keyCode === 229) return; /* typing Chinese: the input method owns these keys */
     var mod = e.metaKey || e.ctrlKey;
     var k = (e.key || '').toLowerCase();
@@ -1119,7 +1151,7 @@
     }
     if (e.key === 'Tab' && !mod && !e.altKey) { e.preventDefault(); indent(e.shiftKey); return; }
     if (e.key === 'Enter' && !mod && !e.shiftKey && !e.altKey && continueList()) e.preventDefault();
-  });
+  }
   document.addEventListener('keydown', function (e) {
     if (current === 'editor' && (e.metaKey || e.ctrlKey) && !e.shiftKey && (e.key || '').toLowerCase() === 's') {
       e.preventDefault();
@@ -1155,16 +1187,17 @@
     });
   }
   fileInput.addEventListener('change', function () { uploadFiles(fileInput.files); fileInput.value = ''; });
-  body.addEventListener('dragover', function (e) { if (e.dataTransfer && Array.prototype.indexOf.call(e.dataTransfer.types, 'Files') >= 0) { e.preventDefault(); body.classList.add('is-drop'); } });
-  body.addEventListener('dragleave', function () { body.classList.remove('is-drop'); });
-  body.addEventListener('drop', function (e) {
-    body.classList.remove('is-drop');
+  source.addEventListener('dragover', function (e) { if (e.dataTransfer && Array.prototype.indexOf.call(e.dataTransfer.types, 'Files') >= 0) { e.preventDefault(); source.classList.add('is-drop'); } });
+  source.addEventListener('dragleave', function () { source.classList.remove('is-drop'); });
+  source.addEventListener('drop', dropBody);
+  function dropBody(e) {
+    source.classList.remove('is-drop');
     if (e.dataTransfer && e.dataTransfer.files.length) {
       e.preventDefault();
       if (hasMissing(e.dataTransfer.files)) fillMissing(e.dataTransfer.files);
       else uploadFiles(e.dataTransfer.files);
     }
-  });
+  }
   /* the share picture: double-click its field to pick one */
   f('cover').addEventListener('dblclick', function () {
     var pick = make('input');
@@ -1194,7 +1227,13 @@
       .replace(/\[([^\]\n]*)\]\(siyuan:\/\/[^)\s]*\)/g, '$1');
   }
 
-  body.addEventListener('paste', function (e) {
+  source.addEventListener('paste', pasteBody);
+  function pasteText(e, text) {
+    if (!text || e.isComposing || (mode !== 'live' && text.length <= 4096)) return;
+    e.preventDefault();
+    edit(body.selectionStart, body.selectionEnd, text);
+  }
+  function pasteBody(e) {
     var cd = e.clipboardData;
     if (!cd) return;
     var types = Array.prototype.slice.call(cd.types || []);
@@ -1207,7 +1246,7 @@
       uploadFiles(files);
       return;
     }
-    if (plainPaste) { plainPaste = false; return; } /* Ctrl+Shift+V: exactly the text */
+    if (plainPaste) { plainPaste = false; pasteText(e, plain); return; } /* Ctrl+Shift+V: exactly the text */
     /* a web address pasted over selected words: a link */
     var s = body.selectionStart, en = body.selectionEnd;
     if (en > s && /^https?:\/\/\S+$/.test(plain.trim()) && body.value.slice(s, en).indexOf('\n') < 0) {
@@ -1225,14 +1264,14 @@
       how = '网页';
       if (!md.trim()) md = null;
     }
-    if (md == null) return; /* plain text: the browser pastes it as it is */
+    if (md == null) { pasteText(e, plain); return; }
     e.preventDefault();
     edit(s, en, md);
     var unresolved = refs(md).filter(function (r) { return kind(r) === 'missing'; });
     if (how === '思源' && unresolved.some(function (u) { return /^assets\//.test(u); })) fromSiyuan(true);
     else noteWith(['已把' + how + '的格式转成 Markdown（Ctrl+Z 撤销，Ctrl+Shift+V 粘贴纯文本）。' + (unresolved.length ? '里面的图片还要补上，见上方提示。' : '')], 'ok');
     uploadInlineData();
-  });
+  }
 
   /* HTML from a web page, Word, Feishu, Notion … → Markdown. The HTML is only read (DOMParser runs nothing). */
   function htmlToMd(html) {
@@ -1759,9 +1798,12 @@
     return true;
   }
   var frameReady = false, pvTimer = 0;
-  function schedulePreview() { clearTimeout(pvTimer); pvTimer = setTimeout(preview, 200); }
+  function schedulePreview() {
+    clearTimeout(pvTimer);
+    if (mode === 'split' || mode === 'preview') pvTimer = setTimeout(preview, body.value.length >= LONG_TEXT ? 500 : 200);
+  }
   function preview() {
-    if (!frameReady) return;
+    if (!frameReady || current !== 'editor' || !hist.hidden || (mode !== 'split' && mode !== 'preview')) return;
     if (fillFrame(frame, f('title').value, f('description').value, body.value)) { blocksDirty = true; syncScroll(); }
   }
   /* the previews follow the theme switch */
@@ -1808,11 +1850,16 @@
      to the same point between the blocks around it. At the very end of the text, the preview goes to its end too */
   function syncScroll() {
     var d = docOf(frame);
-    if (!d || !d.scrollingElement || frame.offsetParent === null) return;
+    if (mode !== 'split' || !d || !d.scrollingElement || frame.offsetParent === null) return;
+    if (body.value.length >= LONG_TEXT) {
+      var target = d.scrollingElement;
+      target.scrollTop = body.scrollTop / Math.max(1, body.scrollHeight - body.clientHeight) * (target.scrollHeight - frame.clientHeight);
+      return;
+    }
     if (linesDirty) measure();
     if (blocksDirty) measureBlocks();
     var se = d.scrollingElement, maxPv = se.scrollHeight - frame.clientHeight;
-    var y = body.scrollTop, maxEd = body.scrollHeight - body.clientHeight;
+    var y = source.scrollTop, maxEd = body.scrollHeight - body.clientHeight;
     if (maxEd > 0 && y >= maxEd - 2) { se.scrollTop = maxPv; return; }
     var i = 0;
     while (i < tops.length - 1 && tops[i + 1] <= y) i++;
@@ -1826,20 +1873,117 @@
     var t = blockTops[k] + ((at - blockLines[k]) / Math.max(1, nextLine - blockLines[k])) * (nextTop - blockTops[k]);
     se.scrollTop = Math.min(maxPv, Math.max(0, t - 24));
   }
-  body.addEventListener('scroll', function () { requestAnimationFrame(syncScroll); });
+  source.addEventListener('scroll', function () { requestAnimationFrame(syncScroll); });
   window.addEventListener('resize', function () { linesDirty = true; blocksDirty = true; });
-  /* 编辑 / 预览: on a narrow screen only one of the two shows (on a wide one they stand side by side) */
-  function setMode(mode) {
-    $('[data-ed-split]').setAttribute('data-mode', mode);
-    $$('[data-mode]').forEach(function (b) { b.setAttribute('aria-pressed', String(b.getAttribute('data-mode') === mode)); });
-    if (mode === 'preview') preview();
+  /* Live editing keeps the original Markdown as the only saved representation.
+     The module is fetched on demand, never for the article list or a long draft opened in source mode. */
+  var LONG_TEXT = 20000;
+  var composing = false;
+  var split = $('[data-ed-split]'), liveHost = $('[data-ed-live]');
+  var narrow = matchMedia('(max-width: 900px)');
+  var live = null, mode = 'write', modeTicket = 0, manualMode = false;
+  function largeDocument(text) {
+    if (text.length >= LONG_TEXT) return true;
+    var lines = 1, pictures = 0;
+    for (var i = 0; i < text.length; i++) {
+      if (text[i] === '\n' && ++lines >= 800) return true;
+      if (text[i] === '!' && text[i + 1] === '[' && ++pictures >= 40) return true;
+    }
+    return false;
+  }
+  function destroyLive() {
+    modeTicket++;
+    if (live) live.destroy();
+    body = source;
+    live = null;
+    composing = false;
+  }
+  function defaultMode() {
+    manualMode = false;
+    setMode(largeDocument(body.value) ? 'write' : 'live');
+  }
+  function modeHint(text) { $('[data-mode-note]').textContent = text; }
+  function setMode(next) {
+    var ticket = ++modeTicket;
+    if (next === 'split' && narrow.matches) next = 'write';
+    if (next === 'live' && !live) {
+      // A restored draft may replace a live editor while its module is loading.
+      if (mode === 'live') {
+        mode = split.dataset.mode = 'write';
+        liveHost.hidden = true;
+      }
+      modeHint('正在加载即时渲染…');
+      import(root.getAttribute('data-live-src')).then(function (module) {
+        if (ticket !== modeTicket || current !== 'editor' || !signedIn) return;
+        if (!manualMode && largeDocument(body.value)) { setMode('write'); return; }
+        var focused = document.activeElement === body;
+        var selection = { anchor: body.selectionStart, head: body.selectionEnd };
+        live = module.mount(liveHost, {
+          api: API, text: body.value, selection: selection,
+          changed: function () {
+            changed();
+            requestAnimationFrame(function () {
+              if (!composing && mode === 'live' && document.activeElement === liveHost) linkSuggest();
+            });
+          },
+        });
+        setMode('live');
+        if (focused) live.focus();
+      }).catch(function () {
+        if (ticket !== modeTicket) return;
+        setMode('write');
+        modeHint('即时渲染加载失败，可继续编辑源码。');
+      });
+      return;
+    }
+    if (live && body === live && next !== 'live') {
+      if (source.value !== live.value) source.value = live.value;
+      source.setSelectionRange(live.selectionStart, live.selectionEnd);
+      body = source;
+    }
+    mode = next;
+    split.dataset.mode = mode;
+    liveHost.hidden = mode !== 'live';
+    $$('.ed-mode button').forEach(function (b) { b.setAttribute('aria-pressed', String(b.dataset.mode === mode)); });
+    modeHint(mode === 'live' ? '当前行显示 Markdown 标记，移开光标即可查看排版。' :
+      mode === 'write' ? (largeDocument(body.value) ? '长文优先使用源码，可手动开启即时渲染。' : '直接编辑 Markdown 源码。') :
+      '图集和视频请在发布后查看。');
+    if (mode === 'live') {
+      if (body !== live) live.select(body.selectionStart, body.selectionEnd);
+      body = live;
+    }
+    if (mode === 'preview' || mode === 'split') {
+      linesDirty = blocksDirty = true;
+      preview();
+    } else clearTimeout(pvTimer);
   }
   $('.ed-mode').addEventListener('click', function (e) {
-    var b = e.target.closest('[data-mode]');
-    if (b) setMode(b.getAttribute('data-mode'));
+    var b = e.target.closest('button[data-mode]');
+    if (!b) return;
+    closeHistory();
+    manualMode = true;
+    setMode(b.dataset.mode);
   });
+  narrow.addEventListener('change', function () {
+    if (narrow.matches && mode === 'split') setMode('write');
+  });
+  function selectText(start, end) {
+    if (mode === 'live') live.select(start, end);
+    else body.setSelectionRange(start, end);
+  }
+  /* Keep toolbar, clipboard, image uploads, shortcuts and completion shared with source mode.
+     Capture before the editor's own event handlers. Let it handle plain typing, IME and undo. */
+  liveHost.addEventListener('keydown', acKeys, true);
+  liveHost.addEventListener('keydown', editorKey, true);
+  liveHost.addEventListener('beforeinput', function (e) {
+    if (e.cancelable && e.inputType === 'insertText' && e.data && e.data.length > 512) pasteText(e, e.data);
+  }, true);
+  liveHost.addEventListener('paste', pasteBody, true);
+  liveHost.addEventListener('drop', dropBody, true);
+  liveHost.addEventListener('blur', function () { setTimeout(acClose, 120); }, true);
+  liveHost.addEventListener('compositionstart', function () { composing = true; });
+  liveHost.addEventListener('compositionend', function () { composing = false; requestAnimationFrame(linkSuggest); });
   setupFrame(frame, function () { frameReady = true; preview(); });
-
   /* the count under the editor: Chinese characters and Latin words, leaving out code and picture addresses; the reading
      time at about 400 characters or 220 words a minute */
   function count() {
@@ -1851,17 +1995,21 @@
   }
 
   /* ---------------------------------------------------- history */
+  var historyMode;
   var hist = $('[data-ed-history-pane]'), histFrame = $('[data-eh-frame]'), histReady = false, histPick = null;
   var KIND = { save: '保存', publish: '发布', import: '导入', restore: '恢复' };
   setupFrame(histFrame, function () { histReady = true; });
   function closeHistory() {
+    if (hist.hidden) return;
     hist.hidden = true;
     root.classList.remove('is-history');
+    setMode(historyMode);
   }
   $('[data-eh-close]').addEventListener('click', closeHistory);
   $('[data-ed-history]').addEventListener('click', function () {
     more.open = false;
     flushSave();
+    if (hist.hidden) historyMode = mode;
     hist.hidden = false;
     root.classList.add('is-history');
     setMode('preview');
@@ -1897,10 +2045,10 @@
   $('[data-eh-restore]').addEventListener('click', function () {
     if (!histPick) return;
     var v = histPick;
+    closeHistory();
     fill(v);
     st.extra = v.extra || [];
-    closeHistory();
-    setMode('write');
+    defaultMode();
     changed();
     preview();
     note('已换成 ' + stamp(v.at) + ' 的版本，会自动保存（现在的内容也留在历史里）。网站上要点「' + $('[data-ed-publish]').textContent + '」才会变。', 'ok');
@@ -2198,8 +2346,7 @@
       files.forEach(function (file) {
         grid.appendChild(mediaCard(file, function (chosen) {
           picker.close();
-          body.focus();
-          body.setSelectionRange(at, to);
+          selectText(at, to);
           block('![](' + chosen.path + ')\n', 2, 2); /* the caret lands between [ ], for the picture's description */
           note('已插入。方括号里可以写图片说明', 'ok');
         }));

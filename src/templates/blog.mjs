@@ -404,7 +404,7 @@ export function adminPage(cfg, ctx) {
     connect: 'http://127.0.0.1:6806 http://localhost:6806',
     styles: ['admin.css'],
     body: `${pageTop(cfg, ctx, '')}
-<main id="main" class="page-main admin" data-admin data-css="${ctx.asset(ctx.files['site.css'])}" data-katex-src="${ctx.asset(ctx.files['admin-katex.js'])}" data-hl-src="${ctx.asset(ctx.files['admin-highlight.js'])}">
+<main id="main" class="page-main admin" data-admin data-live-src="${ctx.asset(ctx.files['admin-live.js'])}" data-css="${ctx.asset(ctx.files['site.css'])}" data-katex-src="${ctx.asset(ctx.files['admin-katex.js'])}" data-hl-src="${ctx.asset(ctx.files['admin-highlight.js'])}">
 
 <section class="admin-login" data-view="login" hidden>
 <p class="eyebrow">Admin</p>
@@ -517,9 +517,9 @@ ${field('series', '系列（同名的文章连成一组，可不写）', 'maxlen
 <label class="btn btn-ghost ad-btn">选择图片<input type="file" accept="image/*" multiple hidden data-ed-missing-file></label>
 </div>
 </div>
-<div class="ed-split" data-ed-split>
-<div class="ed-source">
-<div class="ed-toolbar" role="toolbar" aria-label="格式">
+<div class="ed-split" data-ed-split data-mode="write">
+<div class="ed-toolbar">
+<div class="ed-tools" role="toolbar" aria-label="格式">
 ${tool('h2', '二级标题', ico('M5 6v12M13 6v12M5 12h8M17 11.5a2 2 0 1 1 3 1.7L16.5 18H21'))}
 ${tool('h3', '三级标题', ico('M5 6v12M13 6v12M5 12h8M17 10.5a2 2 0 1 1 2 2.5 2 2 0 1 1-2 2.5'))}
 ${tool('bold', '加粗', ico('M7 5h6a3.5 3.5 0 0 1 0 7H7zM7 12h7a3.5 3.5 0 0 1 0 7H7z'), 'Ctrl+B')}
@@ -535,9 +535,16 @@ ${tool('table', '表格', ico('M4 5h16v14H4zM4 10h16M4 15h16M10 5v14'))}
 ${tool('callout', '提示框', ico('M12 3a6 6 0 0 0-3.6 10.8c.6.5 1 1.2 1 2V16h5.2v-.2c0-.8.4-1.5 1-2A6 6 0 0 0 12 3zM9.5 19h5M10.5 21.5h3'))}
 ${tool('library', '从图片库选', ico('M3 7.5A2.5 2.5 0 0 1 5.5 5H8l1.5-2h5L16 5h2.5A2.5 2.5 0 0 1 21 7.5v9a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 16.5zM12 9.5a3 3 0 1 1 0 6 3 3 0 0 1 0-6z'))}
 ${tool('image', '插入图片', ico('M4 6.5A2.5 2.5 0 0 1 6.5 4h11A2.5 2.5 0 0 1 20 6.5v11a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 17.5zM4 16l4.5-4.5a2 2 0 0 1 2.8 0L17 17M14 14l1.5-1.5a2 2 0 0 1 2.8 0L20 14.3M15.5 8.5h.01'))}
-<span class="ed-tool-gap"></span>
-<div class="seg ed-mode" role="group" aria-label="显示"><button type="button" data-mode="write" aria-pressed="true">编辑</button><button type="button" data-mode="preview" aria-pressed="false">预览</button></div>
 </div>
+<div class="seg ed-mode" role="group" aria-label="编辑模式">
+<button type="button" data-mode="live" aria-pressed="false">即时渲染</button>
+<button type="button" data-mode="write" aria-pressed="true">源码</button>
+<button type="button" data-mode="split" aria-pressed="false">分栏</button>
+<button type="button" data-mode="preview" aria-pressed="false">预览</button>
+</div>
+</div>
+<div class="ed-source">
+<div class="ed-live" data-ed-live hidden></div>
 <textarea class="ed-body" name="body" spellcheck="false" placeholder="用 Markdown 写正文。图片可以直接粘贴或拖进来；从思源、网页、Word 复制过来的内容会自动转成 Markdown。"></textarea>
 </div>
 <div class="ed-preview">
@@ -565,7 +572,7 @@ ${tool('image', '插入图片', ico('M4 6.5A2.5 2.5 0 0 1 6.5 4h11A2.5 2.5 0 0 1
 <dt>Ctrl/⌘ + Shift + V</dt><dd>粘贴纯文本（不转换格式）</dd>
 <dt>选中文字后粘贴网址</dt><dd>变成链接</dd>
 </dl></details>
-<span class="ed-foot-note">预览用的是网站的样式和代码配色；图集、视频这些发布后才看得到</span>
+<span class="ed-foot-note" data-mode-note role="status"></span>
 </div>
 </form>
 </div>

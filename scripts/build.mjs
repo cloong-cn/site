@@ -545,6 +545,12 @@ function stripJsComments(js) {
 }
 
 async function buildAdminAssets(bundle, kdir) {
+  const { build } = await import('esbuild');
+  const editor = await build({
+    entryPoints: [path.join(root, 'src/scripts/live-editor.mjs')],
+    bundle: true, write: false, minify: true, format: 'esm', target: 'es2020',
+  });
+  await emit('admin-live.js', editor.outputFiles[0].contents);
   await emit('site-admin.js', await bundle('theme.js', 'theme-icon.js', 'siyuan.js', 'admin.js'));
   /* the admin editor's preview turns Markdown into HTML in the browser with the same library the build uses */
   await emit('admin-marked.js', await readFile(path.join(pkgDir('marked'), 'lib/marked.umd.js')));
