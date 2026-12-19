@@ -1,14 +1,11 @@
-/* The ruler navigation shared by the home page (its sections) and articles (their headings):
-   ticks while collapsed, a glass index on hover or tap, scrubbing by touch, and the left/right switch. */
+/* Album timeline: hover or tap to open, drag the ruler to move between groups. */
 (function () {
   'use strict';
 
   var Site = (window.Site = window.Site || {});
   var html = document.documentElement;
 
-  /* opts: go(i) moves to item i; wheel: true lets a wheel gesture over the index step one item;
-     list: true makes the open index a plain list that scrolls by itself (an article's outline) */
-  Site.ruler = function (nav, opts) {
+  Site.ruler = function (nav, go) {
     var ruler = nav.querySelector('.ruler');
     var ticks = nav.querySelectorAll('.tick');
     var items = nav.querySelectorAll('.dial-item');
@@ -22,21 +19,19 @@
       if (v === isOpen()) return;
       nav.setAttribute('data-open', v ? 'true' : 'false');
       ruler.setAttribute('aria-expanded', v ? 'true' : 'false');
-      if (v) { openedAt = performance.now(); if (opts.list) reveal(current, true); }
+      if (v) { openedAt = performance.now(); reveal(current, true); }
     }
-    /* pos may be fractional (an article's reading position); the nearest item counts as current */
+    /* The pointer moves continuously. Update only the two entries that change. */
     function set(pos) {
       nav.style.setProperty('--index', pos);
       var i = Math.max(0, Math.min(N - 1, Math.floor(pos + 0.001)));
-      var changed = i !== current;
+      if (i === current) return;
+      ticks[current].classList.remove('is-active');
+      items[current].setAttribute('aria-current', 'false');
       current = i;
-      for (var k = 0; k < N; k++) {
-        ticks[k].classList.toggle('is-active', k === i);
-        items[k].setAttribute('aria-current', k === i ? 'true' : 'false');
-        items[k].setAttribute('data-dist', String(Math.min(4, Math.round(Math.abs(k - pos)))));
-      }
-      /* the open list keeps the current entry in view, unless the visitor is browsing it */
-      if (opts.list && changed && isOpen() && performance.now() - browsedAt > 1500) reveal(i, false);
+      ticks[i].classList.add('is-active');
+      items[i].setAttribute('aria-current', 'true');
+      if (isOpen() && performance.now() - browsedAt > 1500) reveal(i, false);
     }
 
     /* ---- list mode: the list scrolls on its own; the page underneath stays put ---- */
@@ -60,21 +55,19 @@
       fades();
     }
     function canScroll(dy) { return dy < 0 ? win.scrollTop > 0.5 : win.scrollTop < maxScroll() - 0.5; }
-    if (opts.list && win) {
-      win.addEventListener('scroll', fades, { passive: true });
-      window.addEventListener('resize', fades);
-      nav.addEventListener('wheel', function (e) {
-        if (!isOpen()) return;
-        var dy = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? win.clientHeight : 1);
-        if (!dy) return;
-        browsedAt = performance.now();
-        var inList = win.contains(e.target);
-        if (inList && canScroll(dy)) return; /* the list scrolls natively; overscroll-behavior keeps it from passing on to the page */
-        e.preventDefault();
-        if (!inList && canScroll(dy)) win.scrollBy({ top: dy, behavior: Math.abs(dy) >= 40 ? 'smooth' : 'auto' });
-      }, { passive: false });
-      fades();
-    }
+    win.addEventListener('scroll', fades, { passive: true });
+    window.addEventListener('resize', fades);
+    nav.addEventListener('wheel', function (e) {
+      if (!isOpen()) return;
+      var dy = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? win.clientHeight : 1);
+      if (!dy) return;
+      browsedAt = performance.now();
+      var inList = win.contains(e.target);
+      if (inList && canScroll(dy)) return; /* the list scrolls natively; overscroll-behavior keeps it from passing on to the page */
+      e.preventDefault();
+      if (!inList && canScroll(dy)) win.scrollBy({ top: dy, behavior: Math.abs(dy) >= 40 ? 'smooth' : 'auto' });
+    }, { passive: false });
+    fades();
 
     nav.addEventListener('pointerenter', function (e) { if (e.pointerType === 'mouse') setOpen(true); });
     nav.addEventListener('pointerleave', function (e) {
@@ -92,16 +85,6 @@
     document.addEventListener('pointerdown', function (e) { if (!nav.contains(e.target)) setOpen(false); });
     document.addEventListener('keydown', function (e) { if (e.key === 'Escape') setOpen(false); });
 
-    if (opts.wheel) {
-      var wheelAt = 0, armed = true;
-      nav.addEventListener('wheel', function (e) {
-        var now = performance.now();
-        if (now - wheelAt > 220) armed = true;
-        wheelAt = now;
-        if (armed && Math.abs(e.deltaY) > 8) { armed = false; opts.go(current + (e.deltaY > 0 ? 1 : -1)); }
-      }, { passive: true });
-    }
-
     /* touch: dragging on the ruler or the open index scrubs through the items like a picker wheel;
        the index opens while the finger moves, and swiping up goes forward as it does on the page */
     var STEP = 44, touch = null, listTouch = null, suppressClickUntil = 0;
@@ -109,7 +92,7 @@
       touch = listTouch = null;
       if (e.touches.length !== 1) return;
       /* list mode: a finger on the open list scrolls the list itself */
-      if (opts.list && isOpen() && win.contains(e.target)) { listTouch = { y: e.touches[0].clientY, block: null }; browsedAt = performance.now(); return; }
+      if (isOpen() && win.contains(e.target)) { listTouch = { y: e.touches[0].clientY, block: null }; browsedAt = performance.now(); return; }
       touch = { y: e.touches[0].clientY, moved: false };
     }, { passive: true });
     nav.addEventListener('touchmove', function (e) {
@@ -133,7 +116,7 @@
         var step = dy < 0 ? 1 : -1;
         touch.y += -step * STEP;
         dy = e.touches[0].clientY - touch.y;
-        if (current + step >= 0 && current + step < N) opts.go(current + step);
+        if (current + step >= 0 && current + step < N) go(current + step);
       }
     }, { passive: false });
     function touchEnd() {
@@ -158,13 +141,13 @@
       for (var i = 0; i < sideBtns.length; i++) {
         sideBtns[i].setAttribute('aria-pressed', String(sideBtns[i].getAttribute('data-side-btn') === side));
       }
-      if (save) { try { localStorage.setItem('nav-side', side); } catch (e) { /* ignore */ } }
+      if (save) { try { localStorage.setItem('nav-side', side); } catch { /* ignore */ } }
     }
     for (var b = 0; b < sideBtns.length; b++) {
       sideBtns[b].addEventListener('click', function () { setSide(this.getAttribute('data-side-btn'), true); });
     }
     setSide(html.getAttribute('data-nav-side') === 'right' ? 'right' : 'left', false);
 
-    return { set: set, setOpen: setOpen, items: items };
+    return { set: set, setOpen: setOpen };
   };
 })();

@@ -49,7 +49,7 @@ ${g.photos.map((p) => `<figure class="media is-image album-photo" tabindex="0" r
 </li>`;
   }).join('\n');
   const toc = album.groups.length >= 2
-    ? [{ href: '#album-title', title: album.title, level: 1, num: '' }, ...album.groups.map((g, i) => ({ href: `#${anchor(g, i)}`, title: g.label, level: 2, num: '' }))]
+    ? [{ href: '#album-title', title: album.title }, ...album.groups.map((g, i) => ({ href: `#${anchor(g, i)}`, title: g.label }))]
     : [];
   return {
     path: `/gallery/${album.slug}/`,
@@ -72,7 +72,7 @@ ${days}
 <div class="archive-foot">${footer(cfg, ctx)}</div>
 </div>
 </main>
-${toc.length ? rulerNav({ side: cfg.navSide === 'right' ? 'right' : 'left', kind: 'toc', label: '时间轴', head: '时间轴', items: toc }) : ''}`,
+${toc.length ? rulerNav(cfg.navSide === 'right' ? 'right' : 'left', toc) : ''}`,
     scripts: ['site-core.js', 'site-album.js', 'site-media.js'],
   };
 }

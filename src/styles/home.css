@@ -209,28 +209,21 @@ html:not(.js) .tile-media:has(.live-canvas) { display: none; }
 .ruler-scale { top: 20px; height: calc((var(--n) - 1) * var(--step) + 1px); width: 5px; background: repeating-linear-gradient(to bottom, currentColor 0 1px, transparent 1px calc(var(--step) / 4)); opacity: .28; }
 .tick { top: calc(20px + var(--k) * var(--step)); width: 12px; height: 1.5px; margin-top: -.25px; border-radius: 1px; background: currentColor; opacity: .55; transition: width .45s var(--ease-out), opacity .3s, height .3s; }
 .tick.is-active { width: 26px; height: 2px; margin-top: -.5px; opacity: 1; }
-.ruler-pointer { top: 20px; width: 0; height: 0; margin-top: -4.5px; border-top: 5px solid transparent; border-bottom: 5px solid transparent; transform: translateY(calc(var(--index) * var(--step))); transition: transform .65s var(--ease-spring); }
+.ruler-pointer { top: 20px; width: 0; height: 0; margin-top: -4.5px; border-top: 5px solid transparent; border-bottom: 5px solid transparent; transform: translateY(calc(var(--index) * var(--step))); transition: transform .18s linear; }
 [data-side="left"] .ruler-scale, [data-side="left"] .tick { left: 26px; }
 [data-side="right"] .ruler-scale, [data-side="right"] .tick { right: 26px; }
 [data-side="left"] .ruler-pointer { left: 14px; border-left: 6px solid currentColor; }
 [data-side="right"] .ruler-pointer { right: 14px; border-right: 6px solid currentColor; }
 .ruler:hover .tick { opacity: .8; }
 .ruler:hover .tick.is-active { opacity: 1; }
-/* an article's outline: the title's tick is the longest, h3 ticks the shortest; the pointer follows the reading position closely */
+/* Mark the album title with a longer tick. */
 .tick.lv1:not(.is-active) { width: 17px; opacity: .7; }
-.tick.lv3:not(.is-active) { width: 8px; opacity: .5; }
-.sidenav[data-kind="toc"] .ruler-pointer { transition: transform .18s linear; }
 
-/* open, the outline is a list of its own that scrolls under the wheel or the finger, not the page */
-/* Open, an article's outline reads like a menu: a header with how much has been read, then the sections, each with
-   its number on a small tile; the one being read is filled in. Sub-sections hang under their section's words along
-   a thin guide line. */
+/* The album timeline scrolls independently of the page. */
 .sidenav[data-kind="toc"] { --pad-l: 12px; --pad-r: 12px; }
-.sidenav[data-kind="toc"] .panel { width: 320px; }
-.sidenav[data-kind="toc"] .panel-pointer { display: none; }
 .sidenav[data-kind="toc"] .dial-window {
   --ft: 0px; --fb: 0px;
-  height: auto; max-height: min(60vh, 520px); padding: 2px 0;
+  position: relative; max-height: min(60vh, 520px); padding: 2px 0;
   overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; scrollbar-width: none;
   -webkit-mask-image: linear-gradient(transparent, #000 var(--ft), #000 calc(100% - var(--fb)), transparent);
   mask-image: linear-gradient(transparent, #000 var(--ft), #000 calc(100% - var(--fb)), transparent);
@@ -238,43 +231,23 @@ html:not(.js) .tile-media:has(.live-canvas) { display: none; }
 .sidenav[data-kind="toc"] .dial-window::-webkit-scrollbar { display: none; }
 .sidenav[data-kind="toc"] .dial-window.can-up { --ft: 36px; }
 .sidenav[data-kind="toc"] .dial-window.can-down { --fb: 36px; }
-.sidenav[data-kind="toc"] .dial { position: static; transform: none; transition: none; }
 .sidenav[data-kind="toc"] .dial-item {
-  position: relative; height: auto; align-items: center; gap: 10px; padding: 8px var(--pad-r) 8px var(--pad-l); border-radius: calc(var(--r) - var(--pad));
-  opacity: 1; transform: none; color: var(--text-2); transition: color .2s, background-color .2s;
+  display: flex; align-items: center; padding: 8px var(--pad-r) 8px var(--pad-l); border-radius: calc(var(--r) - var(--pad));
+  color: var(--text-2); transition: color .2s, background-color .2s;
 }
 .sidenav[data-kind="toc"] .dial-item:hover { color: var(--text); background: color-mix(in srgb, var(--text) 5%, transparent); }
 .sidenav[data-kind="toc"] .dial-item[aria-current="true"] { color: var(--text); background: color-mix(in srgb, var(--text) 9%, transparent); }
 /* long headings wrap to a second line instead of being cut off */
 .sidenav[data-kind="toc"] .dial-zh { flex: 1; min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font-size: 14px; font-weight: 500; line-height: 1.4; letter-spacing: 0; }
-/* the section number on a tile, like the icons in a menu; the current one in the accent colour */
-.sidenav[data-kind="toc"] .dial-num {
-  display: grid; place-items: center; flex: none; width: 24px; height: 24px; border-radius: 7px;
-  background: color-mix(in srgb, var(--text) 8%, transparent); font: 600 11px/1 var(--font-sans); color: var(--text-2);
-  transition: background-color .25s, color .25s;
-}
-.sidenav[data-kind="toc"] .dial-item:is([aria-current="true"], .is-section) .dial-num { background: var(--link); color: #fff; }
-.sidenav[data-kind="toc"] .dial-item.is-section { color: var(--text); }
-/* the header: "目录" and how much has been read, then a hairline that fills as you read */
 .sidenav[data-kind="toc"] .panel-head { display: flex; align-items: baseline; justify-content: space-between; padding: 10px 12px 6px; }
-.read-pct { font-size: 12px; color: var(--text-3); }
-.read-bar { height: 3px; margin: 2px 12px 10px; border-radius: 2px; background: color-mix(in srgb, var(--text) 10%, transparent); overflow: hidden; }
-.read-bar span { display: block; width: 100%; height: 100%; border-radius: inherit; background: var(--link); transform: scaleX(var(--read, 0)); transform-origin: left; transition: transform .2s linear; }
-/* level 1, the article's title: the heading of the list, up to two lines, set off by a hairline */
 .sidenav[data-kind="toc"] .dial > li:first-child { margin-bottom: 6px; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
 .sidenav[data-kind="toc"] .dial-item.lv1 { padding-top: 10px; padding-bottom: 10px; }
 .sidenav[data-kind="toc"] .dial-item.lv1 .dial-zh { font-size: 15px; font-weight: 600; line-height: 1.35; }
-/* level 3: smaller and lighter, its words in line with its section's words, a guide line under the tiles */
-.sidenav[data-kind="toc"] .dial-item.lv3 { padding-top: 5px; padding-bottom: 5px; padding-left: calc(var(--pad-l) + 34px); color: var(--text-3); }
-.sidenav[data-kind="toc"] .dial-item.lv3 .dial-zh { font-size: 13px; font-weight: 400; }
-.sidenav[data-kind="toc"] .dial-item.lv3:is([aria-current="true"], :hover) { color: var(--text); }
-.sidenav[data-kind="toc"] .dial-item.lv3::after { content: ""; position: absolute; top: 0; bottom: 0; left: calc(var(--pad-l) + 11.5px); width: 1px; background: var(--line-strong); opacity: .5; }
-.sidenav[data-kind="toc"] .dial-item.lv3[aria-current="true"]::after { width: 1.5px; background: var(--link); opacity: 1; }
 
 /* the open index: regular Liquid Glass (base.css, Materials); its entries round concentrically inside it */
 .panel {
   --r: 26px; --pad: 10px;
-  position: absolute; top: 50%; width: 252px; padding: var(--pad);
+  position: absolute; top: 50%; width: 320px; padding: var(--pad);
   border-radius: var(--r); background: var(--glass-tint);
   -webkit-backdrop-filter: var(--glass-filter); backdrop-filter: var(--glass-filter);
   box-shadow: var(--glass-rim), var(--glass-drop);
@@ -286,26 +259,7 @@ html:not(.js) .tile-media:has(.live-canvas) { display: none; }
 .sidenav[data-open="true"] .panel { opacity: 1; visibility: visible; transform: translate(0, -50%); }
 .sidenav[data-open="true"] .ruler { opacity: 0; }
 
-.panel-head { padding: 12px 16px 4px; }
 .panel-head .eyebrow { font-size: 11px; color: var(--text-3); }
-.dial-window { position: relative; height: 276px; overflow: hidden; -webkit-mask-image: linear-gradient(transparent, #000 22%, #000 78%, transparent); mask-image: linear-gradient(transparent, #000 22%, #000 78%, transparent); }
-.dial { position: absolute; left: 0; right: 0; top: 50%; transform: translateY(calc(var(--index) * -54px - 27px)); transition: transform .65s var(--ease-out); }
-.dial-item {
-  display: flex; align-items: center; gap: 12px; height: 54px; padding: 0 18px 0 34px; border-radius: calc(var(--r) - var(--pad));
-  color: var(--text-3); transition: color .3s, opacity .4s, transform .5s var(--ease-out), background-color .2s;
-}
-[data-side="right"] .dial-item { padding: 0 34px 0 18px; }
-.dial-item:hover { color: var(--text); background: var(--line); }
-.dial-item[aria-current="true"] { color: var(--text); }
-.dial-item[data-dist="1"] { opacity: .7; transform: scale(.95); }
-.dial-item[data-dist="2"] { opacity: .42; transform: scale(.9); }
-.dial-item[data-dist="3"], .dial-item[data-dist="4"] { opacity: .22; transform: scale(.86); }
-.dial-num { width: 22px; font: 500 12px var(--font-mono); font-variant-numeric: tabular-nums; }
-.dial-zh { font-size: 19px; font-weight: 600; letter-spacing: .02em; }
-.dial-en { margin-left: auto; font-size: 10px; font-weight: 500; letter-spacing: .2em; text-transform: uppercase; }
-.panel-pointer { position: absolute; top: calc(50% + 2px); width: 0; height: 0; margin-top: -5px; border-top: 5px solid transparent; border-bottom: 5px solid transparent; }
-[data-side="left"] .panel-pointer { left: 14px; border-left: 6px solid var(--text); }
-[data-side="right"] .panel-pointer { right: 14px; border-right: 6px solid var(--text); }
 
 .panel-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 4px; padding: 12px 6px 4px 16px; border-top: 1px solid var(--line); font-size: 13px; color: var(--text-3); }
 /* the small two-way switches (here and all over the back office). The blog's tags have a sliding thumb of their own: blog.css */
@@ -317,7 +271,7 @@ html:not(.js) .tile-media:has(.live-canvas) { display: none; }
    Responsive
    ========================================================================== */
 @media (max-width: 720px) {
-  /* on a phone the article outline shrinks into the 24px margin so it never covers the text */
+  /* on a phone the timeline shrinks into the 24px margin so it never covers the text */
   .sidenav[data-kind="toc"] .ruler { width: 24px; }
   .sidenav[data-kind="toc"][data-side="left"] .ruler-scale, .sidenav[data-kind="toc"][data-side="left"] .tick { left: 8px; }
   .sidenav[data-kind="toc"][data-side="right"] .ruler-scale, .sidenav[data-kind="toc"][data-side="right"] .tick { right: 8px; }
@@ -326,7 +280,6 @@ html:not(.js) .tile-media:has(.live-canvas) { display: none; }
   .sidenav[data-kind="toc"] .ruler-scale { width: 3px; }
   .sidenav[data-kind="toc"] .tick { width: 8px; }
   .sidenav[data-kind="toc"] .tick.lv1:not(.is-active) { width: 10px; }
-  .sidenav[data-kind="toc"] .tick.lv3:not(.is-active) { width: 5px; }
   .sidenav[data-kind="toc"] .tick.is-active { width: 12px; }
   .sidenav[data-kind="toc"] .panel { width: min(320px, calc(100vw - 32px)); }
   .sidenav[data-kind="toc"] .dial-window { max-height: min(56vh, 460px); }

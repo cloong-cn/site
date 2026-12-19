@@ -362,7 +362,7 @@ html:not(.js) .theme-toggle, .trap-page .theme-toggle { display: none; } /* swit
 .nav-pill .theme-toggle { width: 36px; height: 36px; flex: none; }
 .nav-pill .theme-toggle:hover { background: color-mix(in srgb, var(--text) 9%, transparent); }
 /* the home page: over the planet the bar is clear glass; past it, regular glass like everywhere else */
-html:not(.top-solid) .home .nav-pill { background: var(--glass-tint-clear); -webkit-backdrop-filter: var(--glass-filter-clear); backdrop-filter: var(--glass-filter-clear); --lg-filter: var(--glass-filter-clear); }
+.home .nav-pill { background: var(--glass-tint-clear); -webkit-backdrop-filter: var(--glass-filter-clear); backdrop-filter: var(--glass-filter-clear); --lg-filter: var(--glass-filter-clear); }
 @media (max-width: 420px) {
   .nav-pill { padding-left: 14px; }
   .nav-brand { margin-right: 6px; padding-right: 8px; }

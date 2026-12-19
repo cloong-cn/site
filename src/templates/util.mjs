@@ -57,22 +57,14 @@ export function footer(cfg, ctx, extra = '') {
 }
 
 /* Album timeline: a scale of ticks while collapsed, a glass index when open. */
-export function rulerNav({ side, kind, label, head, items, progress = false }) {
-  const n = items.length;
-  /* items: { href, title, en?, go?, level?, num? } — level 1–3 marks an outline entry (title, h2, h3);
-     num replaces the running number ('' for none) */
-  const lv = (it) => (it.level ? ` lv${it.level}` : '');
-  const ticks = items.map((it, i) => `<span class="tick${lv(it)}${i === 0 ? ' is-active' : ''}" style="--k:${i}"></span>`).join('');
-  const list = items.map((it, i) => {
-    const num = it.num != null ? it.num : String(i + 1).padStart(2, '0');
-    return `<li><a class="dial-item${lv(it)}" href="${esc(it.href)}"${it.go != null ? ` data-go="${it.go}"` : ''} aria-current="${i === 0}" data-dist="${Math.min(4, i)}">${num ? `<span class="dial-num">${num}</span>` : ''}<span class="dial-zh">${esc(it.title)}</span>${it.en ? `<span class="dial-en">${esc(it.en)}</span>` : ''}</a></li>`;
-  }).join('');
-  return `<nav class="sidenav" data-kind="${kind}" data-side="${side}" data-open="false" aria-label="${esc(label)}" style="--n:${n};--index:0">
-<button class="ruler" type="button" aria-expanded="false" aria-controls="nav-panel" aria-label="打开${esc(label)}"><span class="ruler-scale"></span>${ticks}<span class="ruler-pointer"></span></button>
+export function rulerNav(side, items) {
+  const ticks = items.map((_, i) => `<span class="tick${i === 0 ? ' lv1 is-active' : ''}" style="--k:${i}"></span>`).join('');
+  const list = items.map((it, i) => `<li><a class="dial-item${i === 0 ? ' lv1' : ''}" href="${esc(it.href)}" aria-current="${i === 0}"><span class="dial-zh">${esc(it.title)}</span></a></li>`).join('');
+  return `<nav class="sidenav" data-kind="toc" data-side="${side}" data-open="false" aria-label="时间轴" style="--n:${items.length};--index:0">
+<button class="ruler" type="button" aria-expanded="false" aria-controls="nav-panel" aria-label="打开时间轴"><span class="ruler-scale"></span>${ticks}<span class="ruler-pointer"></span></button>
 <div class="panel" id="nav-panel">
-<div class="panel-head"><p class="eyebrow">${esc(head)}</p>${progress ? '<span class="read-pct num" data-read-pct>0%</span>' : ''}</div>
-${progress ? '<div class="read-bar" aria-hidden="true"><span></span></div>' : ''}
-<div class="dial-window"><ol class="dial">${list}</ol><span class="panel-pointer" aria-hidden="true"></span></div>
+<div class="panel-head"><p class="eyebrow">时间轴</p></div>
+<div class="dial-window"><ol class="dial">${list}</ol></div>
 <div class="panel-foot"><span>位置</span><div class="seg" role="group" aria-label="导航显示在哪一侧"><button type="button" data-side-btn="left" aria-pressed="${side === 'left'}">左</button><button type="button" data-side-btn="right" aria-pressed="${side === 'right'}">右</button></div></div>
 </div>
 </nav>`;

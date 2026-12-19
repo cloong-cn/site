@@ -285,14 +285,10 @@ a.ir-title:hover { color: var(--link); }
 .bk-line.is-warn { color: var(--c-warning); }
 .bk-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
 .bk-actions .ad-btn { display: inline-flex; align-items: center; }
-.deploy-list, .commit-list { margin-top: 12px; }
+.deploy-list { margin-top: 12px; }
 .deploy-item { display: flex; align-items: center; gap: 16px; padding: 14px 0; border-top: 1px solid var(--line); }
 .deploy-item:first-child { border-top: 0; }
 .deploy-item .ad-btn.is-armed { border-color: var(--c-warning); color: var(--c-warning); }
-.commit-item { display: flex; flex-direction: column; gap: 3px; padding: 12px 0; border-top: 1px solid var(--line); }
-.commit-item:first-child { border-top: 0; }
-.ci-subject { font-size: 15px; overflow-wrap: anywhere; }
-.ci-meta { font-size: 12.5px; color: var(--text-3); font-variant-numeric: tabular-nums; white-space: pre-wrap; }
 
 /* ---------- security ---------- */
 .sec-stats { margin-top: 18px; }

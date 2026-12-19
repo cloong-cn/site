@@ -11,7 +11,7 @@
     : Array.from(nav.querySelectorAll('.dial-item'));
   var heads = links.map(function (a) { return document.getElementById(decodeURIComponent(a.hash.slice(1))); });
   var prose = document.querySelector('.prose');
-  var ctl = nav && Site.ruler(nav, { go: scrollToItem, wheel: false, list: true });
+  var ctl = nav && Site.ruler(nav, scrollToItem);
   var N = links.length, raf = 0, pinned = -1, unpinTimer, clickFrame;
 
   function release() {

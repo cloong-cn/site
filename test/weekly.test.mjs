@@ -110,6 +110,14 @@ test('series uses the newest issue, escapes mail metadata and keeps a separate b
   assert.equal(page.path, WEEKLY);
   assert.match(page.body, /&lt;示例&gt;/);
   assert.doesNotMatch(page.body, /往期回顾|<img src=x>/);
-  assert.ok(!blogHomePage(cfg, ctx, [], []).body.includes(WEEKLY));
-  assert.ok(blogHomePage(cfg, ctx, [], [], [issue]).body.includes(WEEKLY));
+  const empty = blogHomePage(cfg, ctx, [], []).body;
+  assert.doesNotMatch(empty, /blog-sections/);
+  assert.ok(!empty.includes(WEEKLY));
+
+  const notes = blogHomePage(cfg, ctx, [], [], [issue]).body;
+  assert.ok(notes.includes('<a href="/blog/" aria-current="page">技术笔记</a>'));
+  assert.ok(notes.includes(`<a href="${WEEKLY}">AI 周报</a>`));
+  assert.doesNotMatch(notes, /&lt;示例&gt;/);
+  assert.ok(page.body.includes('<a href="/blog/">技术笔记</a>'));
+  assert.ok(page.body.includes(`<a href="${WEEKLY}" aria-current="page">AI 周报</a>`));
 });

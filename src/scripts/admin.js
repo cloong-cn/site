@@ -1380,7 +1380,7 @@
       return out.join(tight ? '\n' : '\n\n');
     }
     /* a list: what is under an item indented to line up with its text, check boxes kept as [ ] or [x] */
-    function list(el, depth) {
+    function list(el) {
       var ordered = el.tagName === 'OL', n = Number(el.getAttribute && el.getAttribute('start')) || 1;
       return Array.prototype.filter.call(el.children, function (c) { return c.tagName === 'LI'; }).map(function (li) {
         var box = li.querySelector(':scope > input[type=checkbox], :scope > p > input[type=checkbox]');

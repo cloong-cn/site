@@ -119,11 +119,24 @@ function issueName(post) {
   return esc(post.title.replace(/^AI 周报 · \d+ 第 \d+ 周｜/, ''));
 }
 
-function weeklyLink(ctx, issues) {
-  if (!issues.length) return '';
-  return `<a class="weekly-link" href="${ctx.href(WEEKLY)}">
-<svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M2 9v2m4-6v10m4-13v16m4-12v8m4-5v2"/></svg>
-<strong>AI 周报</strong><span>${issueName(issues[0])}</span><small>共 ${issues.length} 期</small>${icon.arrow}</a>`;
+function blogHeader(ctx, current, lead, count) {
+  const sections = [[BLOG, '技术笔记'], [WEEKLY, 'AI 周报']];
+  const title = count ? `<nav class="blog-sections" aria-label="博客栏目">
+${sections.map(([path, label]) => current === path
+    ? `<h1><a href="${ctx.href(path)}" aria-current="page">${label}</a></h1>`
+    : `<a href="${ctx.href(path)}">${label}</a>`).join('')}
+</nav>` : '<h1 class="bh-title">技术笔记</h1>';
+  return `<header class="bh-head">
+${title}
+${lead ? `<p class="bh-lead">${esc(lead)}</p>` : ''}
+<button type="button" class="bh-search-toggle" aria-controls="bh-search" aria-expanded="false" aria-label="搜索文章">${icon.search}</button>
+<form class="bh-search" id="bh-search" action="${ctx.href(ARCHIVE)}" method="get" role="search">
+${icon.search}<label class="sr-only" for="bh-q">搜索文章</label>
+<input id="bh-q" name="q" type="search" placeholder="搜索文章" autocomplete="off" enterkeyhint="search">
+</form>
+<a class="text-link bh-rss" href="${ctx.href('/rss.xml')}" aria-label="RSS 订阅">
+<svg width="16" height="16" viewBox="0 0 20 20" fill="none" aria-hidden="true"><circle cx="4" cy="16" r="1.7" fill="currentColor"/><path d="M3 9a8 8 0 0 1 8 8M3 3a14 14 0 0 1 14 14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>RSS</a>
+</header>`;
 }
 
 function waves() {
@@ -140,14 +153,10 @@ export function weeklyPage(cfg, ctx, issues) {
   const [latest, ...past] = issues;
   const description = '每周整理 AI 领域的新工具、研究与实践。';
   return {
-    path: WEEKLY, title: 'AI 周报', description, bodyClass: 'blog weekly',
+    path: WEEKLY, title: 'AI 周报', description, bodyClass: 'blog blog-home',
     body: `${pageTop(cfg, ctx, 'blog')}
 <main id="main" class="page-main"><div class="container">
-<header class="weekly-head">
-<a class="back" href="${ctx.href(BLOG)}">${icon.back} 博客</a>
-<h1 class="bh-title">AI 周报<small>共 ${issues.length} 期</small></h1>
-<p class="bh-lead">${description}</p>
-</header>
+${blogHeader(ctx, WEEKLY, `共 ${issues.length} 期 · ${description}`, issues.length)}
 <a class="feature weekly-latest" href="${ctx.href(`${BLOG}${latest.slug}/`)}">
 ${waves()}
 <div class="feature-meta"><strong>最新一期</strong><time class="num">${ymd(latest.date)}</time></div>
@@ -161,13 +170,13 @@ ${past.length ? `<section class="weekly-past"><h2>往期回顾</h2>
 <p>${esc(p.description)}</p></div>${icon.arrow}</a></li>`).join('')}</ol></section>` : ''}
 <div class="archive-foot">${footer(cfg, ctx)}</div>
 </div></main>`,
-    scripts: ['site-core.js'],
+    scripts: ['site-core.js', 'site-blog-search.js'],
   };
 }
 
 export function blogHomePage(cfg, ctx, posts, tags, issues = []) {
   const lead = cfg.blog?.lead || '';
-  const first = posts.find((p) => p.pinned) || posts[0] || issues[0];
+  const first = posts.find((p) => p.pinned) || posts[0];
   const archiveHref = ctx.href(ARCHIVE);
   return {
     path: BLOG,
@@ -186,22 +195,11 @@ export function blogHomePage(cfg, ctx, posts, tags, issues = []) {
     body: `${pageTop(cfg, ctx, 'blog')}
 <main id="main" class="page-main" data-blog-home data-archive-href="${esc(archiveHref)}">
 <div class="container">
-<header class="bh-head">
-<h1 class="bh-title">技术笔记</h1>
-${lead ? `<p class="bh-lead">${esc(lead)}</p>` : ''}
-<button type="button" class="bh-search-toggle" aria-controls="bh-search" aria-expanded="false" aria-label="搜索文章">${icon.search}</button>
-<form class="bh-search" id="bh-search" action="${archiveHref}" method="get" role="search">
-${icon.search}<label class="sr-only" for="bh-q">搜索文章</label>
-<input id="bh-q" name="q" type="search" placeholder="搜索文章" autocomplete="off" enterkeyhint="search">
-</form>
-<a class="text-link bh-rss" href="${ctx.href('/rss.xml')}" aria-label="RSS 订阅">
-<svg width="16" height="16" viewBox="0 0 20 20" fill="none" aria-hidden="true"><circle cx="4" cy="16" r="1.7" fill="currentColor"/><path d="M3 9a8 8 0 0 1 8 8M3 3a14 14 0 0 1 14 14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>RSS</a>
-</header>
+${blogHeader(ctx, BLOG, lead, issues.length)}
 <div class="bh-highlights">
-${first ? feature(first, ctx) : '<p class="empty">第一篇文章即将发布。</p>'}
+${first ? feature(first, ctx) : '<p class="empty">还没有发布技术笔记。</p>'}
 ${now(cfg, ctx)}
 </div>
-${weeklyLink(ctx, issues)}
 ${posts.length > 1 ? recentPosts(posts, first, tags, ctx) : ''}
 
 <div class="archive-foot">${footer(cfg, ctx, '<a href="https://open-meteo.com/" target="_blank" rel="noopener">天气数据 Open-Meteo</a>')}</div>

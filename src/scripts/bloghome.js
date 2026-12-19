@@ -33,16 +33,6 @@
     });
   });
 
-  var search = home.querySelector('.bh-search-toggle'), input = home.querySelector('#bh-q');
-  function showSearch(open) {
-    search.setAttribute('aria-expanded', String(open));
-    (open ? input : search).focus();
-  }
-  search.addEventListener('click', function () { showSearch(search.getAttribute('aria-expanded') !== 'true'); });
-  input.addEventListener('keydown', function (e) {
-    if (e.key === 'Escape' && !input.value && search.offsetWidth) showSearch(false);
-  });
-
   var toggle = home.querySelector('.now-toggle'), details = home.querySelector('.now-details');
   var small = matchMedia('(max-width: 799px)');
   function disclosure(open) {
