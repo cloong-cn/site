@@ -301,6 +301,15 @@ impl Site<'_> {
         };
         let url = format!("{}{path}", self.origin);
         let mut img = "/og.jpg".to_owned();
+        if let Some(p) = post {
+            let cover = text(p, "cover");
+            if cover.starts_with("/images/") || cover.starts_with("/media/") {
+                // Use only normalized 1200×630 cards, including in JSON-LD.
+                if let Some(share) = self.pictures.share(self.root, cover)? {
+                    img = share;
+                }
+            }
+        }
         let mut kind = "website";
         let script = |file: &str| format!(r#"<script src="{}" defer></script>"#, self.asset(file));
         if class == "album" {
@@ -328,13 +337,6 @@ impl Site<'_> {
         }
         if let Some(p) = post {
             kind = "article";
-            let cover = text(p, "cover");
-            if cover.starts_with("/images/") || cover.starts_with("/media/") {
-                // Use only normalized 1200×630 cards, including in JSON-LD.
-                if let Some(share) = self.pictures.share(self.root, cover)? {
-                    img = share;
-                }
-            }
             if !text(p, "description").is_empty() {
                 desc = field(p, "description")
             }
