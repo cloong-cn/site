@@ -1,6 +1,7 @@
 package blog.server;
 
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Deque;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -22,6 +23,7 @@ final class Jobs {
     final String label;
     final long created = System.currentTimeMillis();
     volatile String state = "queued";
+    volatile int step;
     volatile String error;
     volatile String code;
     volatile long ended;
@@ -41,6 +43,7 @@ final class Jobs {
       m.put("id", id);
       m.put("label", label);
       m.put("state", state);
+      m.put("step", step);
       m.put("error", error);
       m.put("code", code);
       m.put("created", created);
@@ -61,13 +64,11 @@ final class Jobs {
   private final Map<String, Job> byId = new ConcurrentHashMap<>();
   private final Deque<String> order = new ArrayDeque<>();
 
-  Job submit(String label, Work work) {
+  synchronized Job submit(String label, Work work) {
     Job job = new Job(label);
-    synchronized (order) {
-      byId.put(job.id, job);
-      order.addLast(job.id);
-      while (order.size() > 50) byId.remove(order.removeFirst());
-    }
+    byId.put(job.id, job);
+    order.addLast(job.id);
+    trim();
     worker.submit(() -> {
       job.state = "running";
       try {
@@ -84,10 +85,29 @@ final class Jobs {
         job.state = "failed";
       } finally {
         job.ended = System.currentTimeMillis();
+        trim();
         Log.info("job %s: %s%s", label, job.state, job.error == null ? "" : " (" + job.error + ")");
       }
     });
     return job;
+  }
+
+  private synchronized void trim() {
+    while (order.size() > 50 && byId.get(order.getFirst()).ended != 0)
+      byId.remove(order.removeFirst());
+  }
+
+  synchronized Map<String, Object> status(Job job) {
+    var response = job.view();
+    var queue = new ArrayList<Map<String, String>>();
+    for (String id : order) {
+      Job entry = byId.get(id);
+      String state = entry.state;
+      if ("running".equals(state) || "queued".equals(state))
+        queue.add(Map.of("id", id, "label", entry.label, "state", state));
+    }
+    response.put("queue", queue);
+    return response;
   }
 
   Job get(String id) {

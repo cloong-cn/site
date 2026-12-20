@@ -166,6 +166,7 @@ def exercise(page, base):
     page.set_viewport_size({'width': 390, 'height': 844})
     toggle = page.locator('.orbit-toggle')
     toggle.locator('.orbit-index').wait_for()
+    assert toggle.locator('.orbit-caption').evaluate("el => el.offsetWidth > 0 && getComputedStyle(el).opacity === '1'")
     assert int(toggle.locator('.orbit-index b').inner_text()) > 0
     assert int(toggle.locator('.orbit-index span').inner_text()) == rail.locator('li').count()
     toggle.hover()

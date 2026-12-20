@@ -139,35 +139,26 @@ ${icon.search}<label class="sr-only" for="bh-q">搜索文章</label>
 </header>`;
 }
 
-function waves() {
-  const lines = Array.from({ length: 24 }, (_, n) =>
-    `<path d="M0 ${146 + n * 3} C155 ${244 - n * 4} 205 ${-88 + n * 14} 330 ${122 + n * 4} S477 ${285 - n * 12} 570 ${63 + n * 5}"/>`);
-  return `<svg class="weekly-wave" viewBox="0 0 540 300" fill="none" aria-hidden="true">
-<defs><linearGradient id="spectrum"><stop stop-color="#408eff" stop-opacity="0"/><stop offset=".46" stop-color="#8fe9ff"/><stop offset="1" stop-color="#877aff"/></linearGradient></defs>
-<g stroke="url(#spectrum)" stroke-opacity=".68">${lines.join('')}</g>
-<g fill="#c0e8ff"><circle cx="370" cy="56" r="2"/><circle cx="463" cy="104" r="1.6"/><circle cx="229" cy="234" r="2"/><circle cx="180" cy="57" r="1.5"/><circle cx="420" cy="245" r="1.3"/></g>
-</svg>`;
-}
-
 export function weeklyPage(cfg, ctx, issues) {
-  const [latest, ...past] = issues;
+  const weeks = new Map();
+  for (const issue of [...issues].sort((a, b) => b.date - a.date)) {
+    const monday = new Date(issue.date);
+    monday.setDate(monday.getDate() - (monday.getDay() + 6) % 7);
+    const sunday = new Date(monday);
+    sunday.setDate(monday.getDate() + 6);
+    const range = ymd(monday) + ' 至 ' + ymd(sunday);
+    if (!weeks.has(range)) weeks.set(range, []);
+    weeks.get(range).push(issue);
+  }
   const description = '每周整理 AI 领域的新工具、研究与实践。';
   return {
     path: WEEKLY, title: 'AI 周报', description, bodyClass: 'blog blog-home',
     body: `${pageTop(cfg, ctx, 'blog')}
 <main id="main" class="page-main"><div class="container">
 ${blogHeader(ctx, WEEKLY, `共 ${issues.length} 期 · ${description}`, issues.length)}
-<a class="feature weekly-latest" href="${ctx.href(`${BLOG}${latest.slug}/`)}">
-${waves()}
-<div class="feature-meta"><strong>最新一期</strong><time class="num">${ymd(latest.date)}</time></div>
-<h2 class="feature-title">${issueName(latest)}</h2>
-<p class="feature-desc">${esc(latest.description)}</p>
-<span class="feature-foot">阅读本期 ${icon.arrow}</span>
-</a>
-${past.length ? `<section class="weekly-past"><h2>往期回顾</h2>
-<ol>${past.map(p => `<li><a href="${ctx.href(`${BLOG}${p.slug}/`)}">
-<time class="num">${ymd(p.date)}</time><div><h3>${issueName(p)}</h3>
-<p>${esc(p.description)}</p></div>${icon.arrow}</a></li>`).join('')}</ol></section>` : ''}
+${[...weeks].map(([range, entries]) => `<section class="weekly-past"><h2>${range}</h2>
+<ol>${entries.map(p => `<li><a href="${ctx.href(`${BLOG}${p.slug}/`)}">
+<time class="num">${ymd(p.date)}</time><h3>${issueName(p)}</h3>${icon.arrow}</a></li>`).join('')}</ol></section>`).join('')}
 <div class="archive-foot">${footer(cfg, ctx)}</div>
 </div></main>`,
     scripts: ['site-core.js', 'site-blog-search.js'],

@@ -114,14 +114,40 @@
   var toastText = toast.querySelector('[data-toast-text]');
   var toastPre = toast.querySelector('[data-toast-pre]');
   var toastTimer = 0;
+  var meter = make('progress', 'job-progress');
+  meter.max = 6;
+  meter.setAttribute('aria-label', '任务进度');
+  var queue = make('ol', 'job-queue');
+  queue.setAttribute('aria-label', '执行顺序');
+  queue.tabIndex = 0;
+  toastPre.before(meter, queue);
+  var queueKey = '';
+  function showQueue(entries) {
+    var key = JSON.stringify(entries);
+    if (key !== queueKey) {
+      queueKey = key;
+      var top = queue.scrollTop;
+      queue.replaceChildren();
+      entries.forEach(function (item) {
+        queue.appendChild(make('li', '', (item.state === 'running' ? '执行中 · ' : '等待 · ') + item.label));
+      });
+      queue.scrollTop = top;
+    }
+    queue.hidden = entries.length < 2;
+  }
   /* kind: 'busy', 'ok', 'error' or 'info'. An 'ok' note goes by itself after 6 s; a job's log can be unfolded under it */
-  function note(text, kind, log) {
+  function note(text, kind, log, job) {
     clearTimeout(toastTimer);
+    meter.hidden = kind !== 'busy';
+    if (job && (job.step || job.state === 'queued')) meter.value = job.step || 0;
+    else meter.removeAttribute('value');
+    if (job) showQueue(job.queue || []);
+    else queue.hidden = true;
     toast.hidden = false;
     toast.className = 'job-toast' + (kind ? ' is-' + kind : '');
-    toastText.textContent = '';
-    if (text instanceof Node) toastText.appendChild(text); else toastText.textContent = text;
-    toastPre.textContent = log || '';
+    if (text instanceof Node) toastText.replaceChildren(text);
+    else if (toastText.firstElementChild || toastText.textContent !== text) toastText.textContent = text;
+    if (toastPre.textContent !== (log || '')) toastPre.textContent = log || '';
     toast.querySelector('[data-toast-log]').hidden = !log;
     if (!log) toastPre.hidden = true;
     if (kind === 'ok') toastTimer = setTimeout(function () { toast.hidden = true; }, 6000);
@@ -145,7 +171,9 @@
   toast.querySelector('[data-toast-close]').addEventListener('click', function () { toast.hidden = true; });
 
   /* follows a background job (publish, import, roll back) until it ends */
+  var following = new Set();
   function follow(jobId, label) {
+    following.add(jobId);
     note(label + '…', 'busy');
     return new Promise(function (resolve, reject) {
       (function poll() {
@@ -159,11 +187,17 @@
             return;
           }
           var last = (j.log || '').trim().split('\n').pop();
-          note(label + '…' + (j.state === 'queued' ? '（排队中）' : last ? '  ' + last.slice(0, 60) : ''), 'busy', j.log);
+          var entries = j.queue || [];
+          var first = entries.find(function (item) { return following.has(item.id); });
+          if (!first || first.id === jobId) {
+            var position = entries.findIndex(function (item) { return item.id === jobId; }) + 1;
+            var detail = j.state === 'queued' ? '排队中' + (position ? ' · 第 ' + position + ' 位' : '') : last.slice(0, 60);
+            note(label + '… ' + detail, 'busy', j.log, j);
+          }
           setTimeout(poll, 700);
         }, reject);
       })();
-    });
+    }).finally(function () { following.delete(jobId); });
   }
   function linkTo(url, text) {
     var a = make('a', 'cm-link', text);
@@ -553,6 +587,7 @@
     clearTimeout(keepTimer);
     clearTimeout(countTimer);
     st = fresh();
+    ed.classList.remove('is-saving');
     destroyLive();
     setMode('write');
     $('[data-ed-more]').open = false;
@@ -747,25 +782,37 @@
   /* 发布 / 更新上线: what is not saved is saved first, then the site is rebuilt in the background and followed to the end.
      Typed into meanwhile, the article stays 有修改未发布 */
   function publish() {
-    if (st.publishing || st.saving) return;
+    if (st.publishing) return;
+    var mine = st, publishedSlug;
+    note('正在准备发布…', 'busy');
     var title = f('title').value.trim();
     st.publishing = true;
     ed.classList.add('is-saving');
     var wasDraft = st.state === 'draft';
-    (dirty() || !st.id ? save({}) : Promise.resolve(true)).then(function (ok) {
+    (st.saving || Promise.resolve(true)).then(function (ok) {
+      if (mine !== st || !ok) return false;
+      return dirty() || !st.id ? save({}) : true;
+    }).then(function (ok) {
+      if (mine !== st) throw new Error('已切换文章，未提交发布');
       if (!ok) throw new Error(st.error || '先保存成功才能发布');
+      publishedSlug = JSON.parse(st.saved).slug;
       return call('posts/publish', { id: st.id, version: st.version });
     }).then(function (r) {
       return follow(r.job, (wasDraft ? '发布' : '更新上线') + '：' + title);
     }).then(function (j) {
-      st.state = dirty() ? 'changed' : 'published';
-      st.liveSlug = f('slug').value.trim();
-      st.publishAt = null; /* published now: no longer waiting for its time */
+      if (mine === st) {
+        st.state = dirty() ? 'changed' : 'published';
+        st.liveSlug = publishedSlug;
+        st.publishAt = null;
+      }
       noteWith([wasDraft ? '已发布。 ' : '已更新上线。 ', linkTo(j.result.url, '查看文章')], 'ok', j.log);
+      meter.value = meter.max;
+      meter.hidden = false;
     }).catch(function (err) {
       if (err.message) note(err.message, 'error', err.log);
     }).then(function () {
-      st.publishing = false;
+      mine.publishing = false;
+      if (mine !== st) return;
       ed.classList.remove('is-saving');
       buttons();
     });
@@ -1829,6 +1876,7 @@
   /* footnotes of the article being shown: numbered as they are first used, listed at the end */
   var fnOrder = [], fnDefs = {};
   function render(md) {
+    if (f('series').value.trim() === 'AI 周报') md = weeklyMarkdown(md);
     var m = window.marked;
     if (!m || !m.lexer) return '<pre>' + escHtml(md) + '</pre>';
     if (!mdReady) {

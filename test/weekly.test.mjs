@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { weeklyMarkdown } from '../src/scripts/weekly.mjs';
 import vm from 'node:vm';
 import { blogHomePage, weeklyPage, WEEKLY } from '../src/templates/blog.mjs';
 
@@ -120,4 +121,26 @@ test('series uses the newest issue, escapes mail metadata and keeps a separate b
   assert.doesNotMatch(notes, /&lt;示例&gt;/);
   assert.ok(page.body.includes('<a href="/blog/">技术笔记</a>'));
   assert.ok(page.body.includes(`<a href="${WEEKLY}" aria-current="page">AI 周报</a>`));
+});
+
+
+test('weekly archive groups Monday through Sunday across years, newest first', () => {
+  const ctx = { href: s => s, asset: s => s, files: { 'tz.json': 'tz.json' } };
+  const cfg = { name: 'Test', url: '', blog: {}, links: [] };
+  const posts = ['2025-12-29', '2026-01-05', '2026-01-04'].map(day =>
+    ({ title: day, slug: day, date: new Date(day + 'T12:00:00') }));
+  const html = weeklyPage(cfg, ctx, posts).body;
+  assert.equal(html.match(/class="weekly-past"/g).length, 2);
+  assert.match(html, /2025-12-29 至 2026-01-04/);
+  assert.ok(html.indexOf('/2026-01-05/') < html.indexOf('/2026-01-04/'));
+  assert.ok(html.indexOf('/2026-01-04/') < html.indexOf('/2025-12-29/'));
+});
+
+test('weekly Markdown handles mail quotes and Grok citations while preserving code', () => {
+  const cite = '<grok:render type="render_inline_citation"><argument name="citation_id">42</argument></grok:render>';
+  const escaped = cite.replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+  assert.equal(weeklyMarkdown('```markdown\n## 新闻\n&gt; 来源' + escaped + '\n```'), '## 新闻\n> 来源〔42〕');
+  assert.equal(weeklyMarkdown('消息' + cite), '消息〔42〕');
+  const code = '```xml\n' + cite + '\n```\n&lt;script&gt;';
+  assert.equal(weeklyMarkdown(code), code);
 });

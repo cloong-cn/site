@@ -134,7 +134,12 @@ export async function createAdminMock({ root }) {
     const all = ['（本地预览：不会真的构建或上线）', ...lines];
     let k = 0;
     const tick = () => {
+      if (j.state === 'queued' && [...jobs.values()].find(item => !item.ended) !== j) {
+        setTimeout(tick, 250);
+        return;
+      }
       j.state = 'running';
+      j.step = Math.min(5, k + 1);
       if (k < all.length) { j.log += all[k++] + '\n'; setTimeout(tick, 350); return; }
       try {
         const out = finish ? finish(j) : null;
@@ -257,7 +262,8 @@ export async function createAdminMock({ root }) {
     if (route.startsWith('jobs/')) {
       const j = jobs.get(route.slice(5));
       if (!j) { fail(res, 404, 'not_found', '没有这个任务（后台服务可能刚重启过）'); return; }
-      send(res, 200, j);
+      const queue = [...jobs.values()].filter(item => !item.ended).map(({ id, label, state }) => ({ id, label, state }));
+      send(res, 200, { ...j, queue });
       return;
     }
 

@@ -11,6 +11,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createHash } from 'node:crypto';
 import zlib from 'node:zlib';
+import { weeklyMarkdown } from '../src/scripts/weekly.mjs';
 import { marked } from 'marked';
 import katex from 'katex';
 import { layout } from '../src/templates/layout.mjs';
@@ -356,7 +357,8 @@ async function loadPosts() {
 ` : codeBlock(t.text, t.lang)) }, extensions: [highlight, wikilink, footnoteDef, footnoteRef, mathBlock, mathInline] }); /* code coloured like Xcode, see highlight.mjs */
   const posts = [];
   for (const file of (await readdir(dir)).filter((f) => f.endsWith('.md')).sort()) {
-    const { data, body } = frontmatter(await readFile(path.join(dir, file), 'utf8'));
+    const { data, body: source } = frontmatter(await readFile(path.join(dir, file), 'utf8'));
+    const body = data.series === 'AI 周报' ? weeklyMarkdown(source) : source;
     if (data.draft === true && !DEV) continue;
     const slug = file.replace(/\.md$/, '').trim().replace(/\s+/g, '-');
     const text = plainText(body);
@@ -551,7 +553,8 @@ async function buildAdminAssets(bundle, kdir) {
     bundle: true, write: false, minify: true, format: 'esm', target: 'es2020',
   });
   await emit('admin-live.js', editor.outputFiles[0].contents);
-  await emit('site-admin.js', await bundle('theme.js', 'theme-icon.js', 'siyuan.js', 'siyuan-diff.js', 'admin.js'));
+  const admin = await bundle('theme.js', 'theme-icon.js', 'siyuan.js', 'siyuan-diff.js', 'admin.js');
+  await emit('site-admin.js', Buffer.concat([Buffer.from(weeklyMarkdown.toString() + '\n'), admin]));
   /* the admin editor's preview turns Markdown into HTML in the browser with the same library the build uses */
   await emit('admin-marked.js', await readFile(path.join(pkgDir('marked'), 'lib/marked.umd.js')));
   await emit('admin-katex.js', await readFile(path.join(kdir, 'katex.min.js'))); /* and the formulas */
@@ -759,6 +762,8 @@ async function checks(posts) {
 
 /* ------------------------------------------------------------ compression */
 
+// Use a faster Brotli setting for server releases, which rebuild every page.
+const publishing = process.env.SITE_PUBLISH === '1';
 async function precompress(dir) {
   let count = 0;
   for (const f of await readdir(dir, { recursive: true, withFileTypes: true })) {
@@ -767,7 +772,7 @@ async function precompress(dir) {
     const buf = await readFile(file);
     if (buf.length < 600) continue;
     await writeFile(file + '.gz', zlib.gzipSync(buf, { level: 9 }));
-    await writeFile(file + '.br', zlib.brotliCompressSync(buf, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 11, [zlib.constants.BROTLI_PARAM_SIZE_HINT]: buf.length } }));
+    await writeFile(file + '.br', zlib.brotliCompressSync(buf, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: publishing ? 5 : 11, [zlib.constants.BROTLI_PARAM_SIZE_HINT]: buf.length } }));
     count++;
   }
   return count;
@@ -820,6 +825,7 @@ for (const p of posts) {
   }
 }
 const rendered = pages.map(renderPage);
+if (publishing) console.log('生成页面和字体');
 await fonts.plan(rendered.filter((r) => r.fonts));
 for (const r of rendered) await writePage(r);
 await media.copyNeeded();
@@ -829,5 +835,6 @@ await put(path.join(OUT, 'sitemap.xml'), sitemap(posts.filter((p) => !p.draft)))
 await put(path.join(OUT, 'robots.txt'), `User-agent: *\nAllow: /\nDisallow: /admin/\n\nSitemap: ${cfg.url}/sitemap.xml\n`);
 
 await checks(posts);
+if (publishing) console.log('压缩站点文件');
 const compressed = DEV || PREVIEW ? 0 : await precompress(OUT);
 console.log(`built ${pages.length} pages, ${posts.length} posts${DEV ? ' (drafts included)' : ''}${compressed ? `, ${compressed} files precompressed` : ''} in ${Date.now() - t0} ms → ${path.relative(root, OUT) || '.'}/`);

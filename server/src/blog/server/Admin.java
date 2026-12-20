@@ -131,7 +131,7 @@ final class Admin implements HttpHandler {
       want(method, "GET");
       Jobs.Job job = jobs.get(route.substring("jobs/".length()));
       if (job == null) throw new Http.Fail(404, "not_found", "没有这个任务（后台服务可能刚重启过）");
-      Http.send(x, 200, job.view(), "no-store");
+      Http.send(x, 200, jobs.status(job), "no-store");
       return;
     }
     switch (route) {

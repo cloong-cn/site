@@ -28,11 +28,12 @@ stamp="$(date +%Y%m%d-%H%M%S)-$code"
 while [ -e "$BUILDS/$stamp" ]; do sleep 1; stamp="$(date +%Y%m%d-%H%M%S)-$code"; done
 
 cd "$SRC"
-if ! CONTENT_DIR="$content" MEDIA_DIR="$BASE/media" OUT_DIR="$BUILDS/$stamp" node scripts/build.mjs; then
+if ! SITE_PUBLISH=1 CONTENT_DIR="$content" MEDIA_DIR="$BASE/media" OUT_DIR="$BUILDS/$stamp" node scripts/build.mjs; then
   rm -rf "${BUILDS:?}/$stamp"
   echo "构建失败，网站还是之前的样子。" >&2
   exit 1
 fi
+echo "切换到新版本"
 printf '%s\n' "$label" | head -c 300 > "$BUILDS/$stamp.label"
 
 if [ -n "$next" ]; then

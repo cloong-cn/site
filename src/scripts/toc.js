@@ -194,7 +194,7 @@
     });
   }
 
-  var tipTimer, idleTimer, introduced = false, chapter = -1;
+  var tipTimer, introduced = false, chapter = -1;
   function dismissTip() {
     clearTimeout(tipTimer);
     toggle.classList.remove('is-teaching');
@@ -219,9 +219,6 @@
   if (rail) window.addEventListener('scroll', function () {
     if (!compact) return;
     dismissTip();
-    toggle.classList.add('is-reading');
-    clearTimeout(idleTimer);
-    idleTimer = setTimeout(function () { toggle.classList.remove('is-reading'); }, 450);
   }, { passive: true });
 
   function isList() { return compact || expanded; }

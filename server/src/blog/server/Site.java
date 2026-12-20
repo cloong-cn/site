@@ -163,13 +163,24 @@ final class Site {
    */
   String publish(Jobs.Job job, String label, Exporter exporter) throws IOException {
     requireReady();
+    job.step = 1;
+    job.say("准备发布内容");
     deleteTree(next);
     Files.createDirectories(next.resolve("blog"));
     exporter.write(next);
     String before = liveTarget();
+    job.step = 2;
     job.say("构建网站");
     String oneLine = label.replaceAll("[\\r\\n]+", " ");
-    int code = runLive(src, 15 * 60, List.of("flock", "-w", "900", lock.toString(), "bash", src.resolve("deploy/build-site.sh").toString(), oneLine, next.toString()), job::say);
+    int code = runLive(src, 15 * 60, List.of("flock", "-w", "900", lock.toString(), "bash", src.resolve("deploy/build-site.sh").toString(), oneLine, next.toString()), line -> {
+      job.step = switch (line) {
+        case "生成页面和字体" -> 3;
+        case "压缩站点文件" -> 4;
+        case "切换到新版本" -> 5;
+        default -> job.step;
+      };
+      job.say(line);
+    });
     String after = liveTarget();
     if (code != 0 || after == null || after.equals(before)) {
       deleteTree(next);

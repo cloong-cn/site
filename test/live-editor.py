@@ -149,6 +149,18 @@ def exercise_weekly(page, url):
     page.locator('[data-post-filter] [data-filter=weekly]').click()
     expect(page.locator('[data-post-list] .pi-title')).to_have_text(['周报筛选测试'])
     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+    page.locator('[data-post-list] .pi-title').click()
+    page.locator('[data-ed-publish]').click()
+    meter = page.locator('.job-progress')
+    expect(meter).to_be_visible()
+    for _ in range(9):
+        assert page.request.post(url + 'api/publish-all', data={}).ok
+    queue = page.locator('.job-queue')
+    expect(queue).to_be_visible()
+    expect(queue.locator('li').first).to_contain_text('执行中 · 发布：周报筛选测试')
+    assert queue.evaluate('el => el.scrollHeight > el.clientHeight')
+    expect(meter).to_have_attribute('value', '6')
+    page.goto(url + '#/posts')
     page.locator('[data-post-filter] [data-filter=all]').click()
     assert page.locator('[data-post-list] .pi-title').count() > 1
 
