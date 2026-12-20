@@ -2,7 +2,7 @@
 
 用 Markdown 写文章，在作品页展示项目，用图集记录生活。访客直接读取构建好的 HTML。你可以只托管静态文件，也可以在自己的服务器上运行编辑后台和评论服务。
 
-[Docker 一键部署](#docker-一键部署) · [本地预览](#本地预览) · [纯静态部署](#纯静态部署) · [部署编辑后台](docs/deploy.md) · [思源笔记](#从思源笔记发布) · [AI 周报](docs/weekly.md) · [写作指南](docs/writing.md) · [Rust 构建与性能对比](docs/engines.md)
+[实现细节](content/blog/how-this-blog-works.md) · [Docker 一键部署](#docker-一键部署) · [已有 Nginx 和 PostgreSQL](#已有-nginx-和-postgresql) · [本地预览](#本地预览) · [纯静态部署](#纯静态部署) · [部署编辑后台](docs/deploy.md) · [思源笔记](#从思源笔记发布) · [AI 周报](docs/weekly.md) · [写作指南](docs/writing.md) · [Rust 构建与性能对比](docs/engines.md)
 
 ## 功能亮点
 
@@ -12,7 +12,7 @@
 - **照片与视频**　支持文内组图、全屏浏览、独立图集时间轴和视频封面。构建时可生成多种宽度的 AVIF 和 WebP 图片。
 - **页面加载**　正文随 HTML 一起送达。中文字体按页面裁剪，图片查看器、视频控件和评论按需加载。页面支持明暗主题和系统的减少动态效果设置。
 - **[AI 周报](docs/weekly.md)**　独立系列页按文章日期倒序展示，每周一组。可本地编写、由定时任务通过 HTTPS 创建和更新草稿，或从 Gmail 导入，审核后手动发布。后台「直推」可管理各来源的令牌和查看推送记录。
-- **可选后台**　支持 Markdown 即时渲染、源码编辑、分栏预览、自动保存、定时发布、历史版本、回收站、图片库和评论审核。发布成功后才切换线上页面，可回退到最近的构建版本。
+- **可选后台**　支持 Markdown 即时渲染、源码编辑、分栏预览、自动保存、定时发布、历史版本、回收站、图片库和评论审核。可查看发布进度和排队顺序。相邻的文章发布任务可以合并构建，成功后才切换线上页面。
 
 构建默认优先使用 Rust，失败时自动回退到 Node.js。可设置 `SITE_BUILD_ENGINE=node` 直接使用备用引擎。详见[构建与回退说明](docs/engines.md)。
 
@@ -29,21 +29,62 @@
 
 ## Docker 一键部署
 
-推送到 `main` 后，GitHub Actions 自动编译 Rust 并发布双架构镜像。首次部署请等待工作流成功，私有镜像须先[登录 GHCR](docs/docker.md#镜像发布与访问)。服务器只拉取镜像，无需安装 Rust。
+适合新站。默认配置会启动 Caddy 和独立的 PostgreSQL 16。**已有 Nginx、文章或评论的服务器，请先看[旧站说明](#已有-nginx-和-postgresql)。**
 
-服务器安装 Docker Engine 和 Compose v2.24+，域名指向服务器，开放 TCP 80、443。在项目根目录执行，替换为你的域名。
+### 首次安装
+
+准备一台 Linux AMD64 或 ARM64 服务器，安装 Docker Engine 和 Compose v2.24+。将域名解析到这台服务器，确认 TCP 80、443 已放行且空闲。以下示例用 Git 获取部署文件，替换最后一行的域名。
 
 ```bash
+git clone https://github.com/cloong-cn/site.git
+cd site
 bash deploy/compose.sh blog.example.com
 ```
 
-脚本写入本机 `.env`，自动创建 PostgreSQL 库、生成凭据、构建博客并启动 Java 后台、评论和 Caddy。用下面的命令私下查看随机后台地址、密码和手机验证器密钥。
+也可以只下载 `compose.yaml` 和 `deploy/compose.sh`，保留目录结构。脚本首次写入 `.env`，拉取预编译镜像，初始化数据库和登录凭据，并等待服务就绪。Caddy 负责 HTTPS。只想在本机试用时，在独立目录里省略域名，运行 `bash deploy/compose.sh`，访问 http://localhost:8080 。
+
+在自己的终端查看后台地址、密码和验证器密钥，避免分享输出。
 
 ```bash
 docker compose run --rm --no-deps init cat /keys/login
 ```
 
-首次安装只想本机试用时，直接运行 `bash deploy/compose.sh`，打开 http://localhost:8080 。默认只绑定本机。首次后台文章列表为空，发布后才会出现在前台。详见 [Docker 部署、Grok 直推和备份](docs/docker.md)。
+新库的文章列表为空。登录后台后新建文章或导入 Markdown，检查预览再发布。仓库里的示例文章不会自动导入。
+
+### 写文章和更新程序
+
+| 操作 | 发生在哪里 | 何时生效 |
+| --- | --- | --- |
+| 保存草稿 | Java 后台写入数据库 | 编辑器可见，读者仍看到上次发布的版本 |
+| 发布文章 | 服务器用 Rust 和 Node.js 生成静态文件 | 构建成功后切换目录，无需推送 Git 或拉镜像 |
+| 推送代码到 GitHub 的 `main` | [GitHub Actions](.github/workflows/publish-image.yml) 编译 Rust 和 Java，测试两个架构及自动回退 | 测试通过后发布到 GHCR，服务器不会自动更新 |
+| 更新 Compose 站点 | 服务器拉取镜像并启动服务 | 使用已有内容重新生成页面，沿用原数据卷 |
+
+默认镜像为 `ghcr.io/cloong-cn/site:main`。服务器无需安装 Cargo、JDK 或 Node.js。等工作流成功后，在原部署目录执行以下命令。如果部署文件有变化，先同步这两个文件，保留原 `.env` 和 Compose 项目名。
+
+```bash
+bash deploy/compose.sh
+docker compose ps
+```
+
+应用镜像拉取失败时，脚本会在替换容器前退出。需要固定或回退程序版本时，在 `.env` 设置目标工作流摘要给出的 `BLOG_IMAGE`，再运行更新脚本。切换镜像不会还原数据库。小盘服务器可用 `docker system df` 检查旧镜像和缓存占用。详见[镜像访问、备份与恢复](docs/docker.md)。
+
+## 已有 Nginx 和 PostgreSQL
+
+已有的 [Nginx + systemd 部署](docs/deploy.md) 可以继续使用。默认 Compose 会占用 80、443，生成新凭据并使用自己的数据卷，**不会接管宿主机的数据库、图片和后台账号**。目前仓库没有只迁移两个 Java 服务的一键脚本。
+
+准备迁移时，先按实际配置核对下表。路径为默认值。
+
+| 要保留的内容 | 位置 |
+| --- | --- |
+| 文章、草稿、历史、评论、站点设置和相册记录 | PostgreSQL 的 `blog` 库 |
+| 上传原图、已发布内容和直推配置 | `/srv/blog/media/`、`/srv/blog/content/`、`/srv/blog/.push-sources.json`（如有） |
+| 后台路径、密码摘要、验证器和评论配置 | `/etc/blog/` |
+| 当前站点、历史构建、HTTPS 和反向代理 | `/srv/blog/live` 及其指向的 `builds/`、Nginx 配置和证书 |
+
+先做[异机备份和恢复演练](docs/deploy.md#备份)。切换前暂停写入和定时任务，补做最终备份。保留 Nginx 和宿主机 PostgreSQL 时，需要单独配置容器网络、文件权限、静态目录和两个接口的监听地址。普通桥接容器的 `127.0.0.1` 指向容器自身。
+
+开放写入前，核对文章、草稿、历史版本和评论数量，校验图片文件，测试登录、旧链接和发布。保留原服务和数据以便回切。恢复写入后若要回退，先处理切换期间新增的数据。
 
 ## 本地预览
 
