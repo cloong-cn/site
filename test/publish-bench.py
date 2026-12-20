@@ -64,8 +64,11 @@ def bench(root, n):
         html = (changed / f'blog/post-{i}/index.html').read_text()
         data = json.loads(re.search(r'application/ld\+json">(.+?)</script>', html)[1])
         assert url in urls and f'rel="canonical" href="{url}"' in html
+        data, crumbs = data['@graph']
+        assert crumbs['@type'] == 'BreadcrumbList'
+        assert data['isPartOf']['breadcrumb']['@id'] == crumbs['@id']
         assert data['@type'] == 'BlogPosting' and data['url'] == url
-        assert data['isPartOf']['breadcrumb']['itemListElement'][-1]['item'] == url
+        assert crumbs['itemListElement'][-1]['item'] == url
     print('Output and SEO checks passed', flush=True)
 
 if __name__ == '__main__':

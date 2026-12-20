@@ -12,7 +12,7 @@
   var topics = home.querySelectorAll('[data-topic]');
   var rows = Array.from(home.querySelectorAll('[data-topics]'), function (row) {
     var label = row.querySelector('.row-tag');
-    return { el: row, tags: JSON.parse(row.dataset.topics), label: label, primary: label.textContent };
+    return { el: row, tags: JSON.parse(row.dataset.topics), label: label, primary: label ? label.textContent : '' };
   });
   topics.forEach(function (link) {
     link.addEventListener('click', function (e) {
@@ -24,7 +24,7 @@
       rows.forEach(function (row) {
         row.el.hidden = !row.tags.includes(tag);
         if (!row.el.hidden) {
-          row.label.textContent = tag || row.primary;
+          if (row.label) row.label.textContent = tag || row.primary;
           count++;
         }
       });

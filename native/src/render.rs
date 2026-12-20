@@ -330,12 +330,15 @@ impl Site<'_> {
             kind = "article";
             let cover = text(p, "cover");
             if cover.starts_with("/images/") || cover.starts_with("/media/") {
-                img = cover.into()
+                // Use only normalized 1200×630 cards, including in JSON-LD.
+                if let Some(share) = self.pictures.share(self.root, cover)? {
+                    img = share;
+                }
             }
             if !text(p, "description").is_empty() {
                 desc = field(p, "description")
             }
-            let mut data = json!({"@context":"https://schema.org","@type":"BlogPosting","headline":title,"description":p["description"],"author":{"@type":"Person","name":self.site["name"],"url":format!("{}/",self.origin)},"mainEntityOfPage":url,"url":url,"image":format!("{}{img}",self.origin),"datePublished":p["date"],"keywords":p["tags"],"inLanguage":"zh-CN"});
+            let mut data = json!({"@type":"BlogPosting","headline":title,"description":p["description"],"author":{"@type":"Person","name":self.site["name"],"url":format!("{}/",self.origin)},"mainEntityOfPage":url,"url":url,"image":format!("{}{img}",self.origin),"datePublished":p["date"],"keywords":p["tags"],"inLanguage":"zh-CN"});
             let (section, base) = if issue(p) {
                 ("AI 周报", "/blog/series/ai-weekly/")
             } else {
@@ -344,11 +347,14 @@ impl Site<'_> {
             let canonical = format!("{}{}", self.origin, rel(path));
             data["url"] = json!(canonical);
             data["mainEntityOfPage"] = json!(canonical);
-            data["isPartOf"] = json!({"@type":"WebPage","url":canonical,"breadcrumb":{"@type":"BreadcrumbList","itemListElement":[
+            let breadcrumb_id = format!("{canonical}#breadcrumb");
+            data["isPartOf"] =
+                json!({"@type":"WebPage","url":canonical,"breadcrumb":{"@id":breadcrumb_id}});
+            let breadcrumb = json!({"@id":breadcrumb_id,"@type":"BreadcrumbList","itemListElement":[
                 {"@type":"ListItem","position":1,"name":"首页","item":format!("{}/",self.origin)},
                 {"@type":"ListItem","position":2,"name":section,"item":format!("{}{base}",self.origin)},
                 {"@type":"ListItem","position":3,"name":title,"item":canonical}
-            ]}});
+            ]});
             let tags = items(p, "tags").filter_map(V::as_str).collect::<Vec<_>>();
             data["keywords"] = json!(tags.join(", "));
             for tag in tags {
@@ -364,7 +370,9 @@ impl Site<'_> {
             head += &format!(
                 r#"<meta property="article:published_time" content="{}"><script type="application/ld+json">{}</script>"#,
                 field(p, "date"),
-                data.to_string().replace('<', "\\u003c")
+                json!({"@context":"https://schema.org","@graph":[data,breadcrumb]})
+                    .to_string()
+                    .replace('<', "\\u003c")
             );
             if body.contains("<pre><code>") || body.contains("<pre><code class=\"language-") {
                 head += &script("admin-highlight.js")
@@ -397,15 +405,6 @@ impl Site<'_> {
             self.urls.push(path.into())
         }
         let body = self.pictures.enhance(self.root, body)?;
-        if post.is_some() && img != "/og.jpg" {
-            if let Some(share) = self.pictures.share(self.root, &img)? {
-                head = head.replace(
-                    &format!("{}{}", self.origin, img),
-                    &format!("{}{}", self.origin, share),
-                );
-                img = share;
-            }
-        }
         let html = fill(
             text(&self.parts, "shell"),
             json!({"NAME":name,"TITLE":if path=="/"{esc(title)}else{format!("{} · {name}",esc(title))},"DESCRIPTION":desc,"URL":esc(&url),"IMAGE":esc(&format!("{}{img}",self.origin)),"CLASS":class,"BODY":body,"HEAD":head,"TYPE":kind}),
@@ -432,7 +431,7 @@ impl Site<'_> {
             String::new()
         };
         let footer = format!(
-            r#"<div class="article-foot"><footer class="site-foot"><span>© {} {}</span><nav aria-label="页脚"><a href="/blog/">博客</a><a href="/rss.xml">RSS</a></nav></footer></div>"#,
+            r#"<div class="article-foot"><footer class="site-foot"><span>© <span data-current-year>{}</span> {}</span><nav aria-label="页脚"><a href="/blog/">博客</a><a href="/rss.xml">RSS</a></nav></footer></div>"#,
             Utc::now().year(),
             field(self.site, "name")
         );
@@ -1198,12 +1197,16 @@ fn blog_index(site: &Site, notes: &[&V], issues: bool) -> String {
             }
             let date = field(row, "date");
             rows += &format!(
-                r#"<li data-topics="{}"{}><a class="row" href="/blog/{}/"><h3 class="row-title">{}</h3><span class="row-meta"><span class="row-tag">{}</span><span>{} 分钟</span><time datetime="{date}">{}</time></span>{}</a></li>"#,
+                r#"<li data-topics="{}"{}><a class="row" href="/blog/{}/"><h3 class="row-title">{}</h3><span class="row-meta">{}<span>{} 分钟</span><time datetime="{date}">{}</time></span>{}</a></li>"#,
                 esc(&json!(labels).to_string()),
                 if labels.contains(&"") { "" } else { " hidden" },
                 field(row, "slug"),
                 field(row, "title"),
-                esc(row["tags"][0].as_str().unwrap_or("")),
+                row["tags"][0]
+                    .as_str()
+                    .filter(|t| !t.is_empty())
+                    .map(|tag| format!(r#"<span class="row-tag">{}</span>"#, esc(tag)))
+                    .unwrap_or_default(),
                 reading_minutes(row),
                 date.strip_prefix(&year).unwrap_or(&date),
                 text(&site.parts, "external"),

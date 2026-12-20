@@ -205,8 +205,13 @@ native.assets={front}
     file = root / "live/blog" / slug / "index.html"
     html = file.read_text()
     assert "data-comments " in html and "orbit-caption" in html and "<script>alert(1)" not in html
-    assert "BlogPosting" in html and "@@" not in html
-    assert "BreadcrumbList" in html and "article:tag" in html and "article-foot" in html
+    assert "@@" not in html
+    doc = json.loads(html.split('<script type="application/ld+json">', 1)[1].split('</script>', 1)[0])
+    article, crumbs = doc["@graph"]
+    assert article["@type"] == "BlogPosting" and crumbs["@type"] == "BreadcrumbList"
+    assert article["isPartOf"]["breadcrumb"]["@id"] == crumbs["@id"]
+    assert crumbs["itemListElement"][-1]["item"] == article["url"]
+    assert "article:tag" in html and "article-foot" in html
     assert '"@type":"WebSite"' in (root / "live/index.html").read_text()
     assert '"@type":"Blog"' in (root / "live/blog/index.html").read_text()
     assert 'article:modified_time' in html and '"dateModified":"2026-02-03"' in html

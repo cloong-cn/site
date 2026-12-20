@@ -57,7 +57,7 @@ function recentPosts(posts, first, tags, ctx) {
     rows.push(`<li data-topics="${esc(JSON.stringify(filters))}"${filters.includes('') ? '' : ' hidden'}>
 <a class="row" href="${ctx.href(`/blog/${p.slug}/`)}">
 <h3 class="row-title">${p.draft ? '<span class="row-draft">草稿</span>' : ''}${esc(p.title)}</h3>
-<span class="row-meta"><span class="row-tag">${esc(p.tags[0])}</span><span>${p.minutes} 分钟</span><time datetime="${ymd(p.date)}">${date}</time></span>
+<span class="row-meta">${p.tags[0] ? `<span class="row-tag">${esc(p.tags[0])}</span>` : ''}<span>${p.minutes} 分钟</span><time datetime="${ymd(p.date)}">${date}</time></span>
 ${icon.external}
 </a></li>`);
   }
@@ -318,6 +318,8 @@ export function orbitNav(items, minutes) {
 }
 
 export function postPage(cfg, ctx, post, older, newer) {
+  const canonical = `${cfg.url}/blog/${encodeURI(post.slug)}/`;
+  const breadcrumb = canonical + '#breadcrumb';
   const toc = outline(post);
   const discussion = comments(cfg, ctx, post);
   const extras = { share: 'site-share.js' };
@@ -334,29 +336,28 @@ export function postPage(cfg, ctx, post, older, newer) {
     /* structured data: search engines show the date and author with the result */
     data: {
       '@context': 'https://schema.org',
-      '@type': 'BlogPosting',
-      isPartOf: {
-        '@type': 'WebPage',
-        url: `${cfg.url}/blog/${encodeURI(post.slug)}/`,
-        breadcrumb: {
-          '@type': 'BreadcrumbList',
-          itemListElement: [
-            { '@type': 'ListItem', position: 1, name: '首页', item: cfg.url + '/' },
-            { '@type': 'ListItem', position: 2, name: isWeekly(post) ? 'AI 周报' : '博客', item: cfg.url + (isWeekly(post) ? WEEKLY : BLOG) },
-            { '@type': 'ListItem', position: 3, name: post.title, item: `${cfg.url}/blog/${encodeURI(post.slug)}/` },
-          ],
-        },
-      },
-      headline: post.title,
-      description: post.description,
-      datePublished: ymd(post.date),
-      ...(post.updated ? { dateModified: ymd(post.updated) } : {}),
-      inLanguage: cfg.lang,
-      url: `${cfg.url}/blog/${encodeURI(post.slug)}/`,
-      mainEntityOfPage: `${cfg.url}/blog/${encodeURI(post.slug)}/`,
-      image: post.share ? `${cfg.url}/assets/${post.share}` : `${cfg.url}/og.jpg`,
-      author: { '@type': 'Person', name: cfg.name, url: `${cfg.url}/` },
-      keywords: post.tags.join(', '),
+      '@graph': [{
+        '@type': 'BlogPosting',
+        isPartOf: { '@type': 'WebPage', url: canonical, breadcrumb: { '@id': breadcrumb } },
+        headline: post.title,
+        description: post.description,
+        datePublished: ymd(post.date),
+        ...(post.updated ? { dateModified: ymd(post.updated) } : {}),
+        inLanguage: cfg.lang,
+        url: canonical,
+        mainEntityOfPage: canonical,
+        image: post.share ? `${cfg.url}/assets/${post.share}` : `${cfg.url}/og.jpg`,
+        author: { '@type': 'Person', name: cfg.name, url: `${cfg.url}/` },
+        keywords: post.tags.join(', '),
+      }, {
+        '@type': 'BreadcrumbList',
+        '@id': breadcrumb,
+        itemListElement: [
+          { '@type': 'ListItem', position: 1, name: '首页', item: cfg.url + '/' },
+          { '@type': 'ListItem', position: 2, name: isWeekly(post) ? 'AI 周报' : '博客', item: cfg.url + (isWeekly(post) ? WEEKLY : BLOG) },
+          { '@type': 'ListItem', position: 3, name: post.title, item: canonical },
+        ],
+      }],
     },
     bodyClass: 'post',
     styles: post.math ? ['katex.css'] : [], /* only a page with a formula loads KaTeX's stylesheet and fonts */
