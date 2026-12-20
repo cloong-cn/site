@@ -2,6 +2,8 @@
 
 适用于一台 Linux 服务器上的新站点和现有 Compose 站点。安装 Docker Engine 和 Docker Compose v2.24+。运行 `docker compose version` 确认版本。服务器无需单独安装 Node.js、Java、PostgreSQL 或 Web 服务器。只需保留 `compose.yaml` 和 `deploy/compose.sh` 的相对路径，在包含 `compose.yaml` 的目录执行以下命令。
 
+如果已有宿主机 Nginx、PostgreSQL 和 systemd 服务，请使用[保留原站数据的迁移方案](host-docker.md)。
+
 ## 镜像发布与访问
 
 向 `main` 推送或在 GitHub Actions 选择 `main` 手动运行 **Build and publish site image**。工作流使用自带的 `GITHUB_TOKEN`，需允许读取代码和写入 Packages。Linux AMD64 和 ARM64 分别编译并验证 Rust、Node.js 自动回退，两边都通过后才发布 `ghcr.io/cloong-cn/site:main` 和 `sha-<完整提交哈希>`。工作流不会登录服务器。Fork 请用 `BLOG_IMAGE` 指定自己的小写仓库路径。

@@ -1,0 +1,81 @@
+# Existing Linux host only. Use deploy/host.py to supply the original service IDs.
+x-runtime: &runtime
+  image: ${BLOG_IMAGE:?use deploy/host.py}
+  network_mode: host
+  restart: unless-stopped
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  ulimits:
+    nofile: 4096
+  stop_grace_period: 45s
+  environment:
+    JAVA_TOOL_OPTIONS: -Xms32m -Xmx128m -XX:+UseSerialGC -XX:+ExitOnOutOfMemoryError
+  logging:
+    driver: local
+    options: {max-size: "5m", max-file: "3"}
+
+services:
+  admin:
+    <<: *runtime
+    mem_limit: 1g
+    pids_limit: 512
+    user: "${ADMIN_UID:?}:${ADMIN_GID:?}"
+    volumes:
+      - type: bind
+        source: ${HOST_SITE:-/srv/blog}
+        target: /srv/blog
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${HOST_SETTINGS:-/etc/blog}/admin.properties
+        target: /settings/service.properties
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${HOST_CACHE:-/var/cache/blog-host}
+        target: /app/.cache
+        bind: {create_host_path: false}
+      # Read-only links to /app hide the host checkout without changing it.
+      - type: bind
+        source: ${HOST_LINKS:-/var/lib/blog-host/links}
+        target: /srv/blog/src
+        read_only: true
+        bind: {create_host_path: false}
+    tmpfs:
+      - /tmp
+      - /srv/blog/.ssh:ro
+      - /srv/blog/repo.git:ro
+    command: [java, -jar, /opt/blog.jar, admin, --config, /settings/service.properties]
+    healthcheck:
+      test: ["CMD", "bash", "-ec", "test -s /srv/blog/live/index.html && echo > /dev/tcp/127.0.0.1/8788"]
+      interval: 4s
+      timeout: 3s
+      retries: 12
+
+  comments:
+    <<: *runtime
+    mem_limit: 300m
+    pids_limit: 256
+    user: "${COMMENTS_UID:?}:${COMMENTS_GID:?}"
+    volumes:
+      - type: bind
+        source: ${HOST_SITE:-/srv/blog}
+        target: /srv/blog
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${HOST_SETTINGS:-/etc/blog}/comments.properties
+        target: /settings/service.properties
+        read_only: true
+        bind: {create_host_path: false}
+    tmpfs:
+      - /tmp
+      - /srv/blog/.ssh:ro
+      - /srv/blog/repo.git:ro
+      - /srv/blog/src:ro
+    command: [java, -jar, /opt/blog.jar, comments, --config, /settings/service.properties]
+    healthcheck:
+      test: ["CMD", "bash", "-ec", "test -s /srv/blog/live/index.html && echo > /dev/tcp/127.0.0.1/8787"]
+      interval: 4s
+      timeout: 3s
+      retries: 12

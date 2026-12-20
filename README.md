@@ -71,7 +71,7 @@ docker compose ps
 
 ## 已有 Nginx 和 PostgreSQL
 
-已有的 [Nginx + systemd 部署](docs/deploy.md) 可以继续使用。默认 Compose 会占用 80、443，生成新凭据并使用自己的数据卷，**不会接管宿主机的数据库、图片和后台账号**。目前仓库没有只迁移两个 Java 服务的一键脚本。
+已有的 [Nginx + systemd 部署](docs/deploy.md) 可以继续使用。默认 Compose 会占用 80、443，生成新凭据并使用自己的数据卷，**不会接管宿主机的数据库、图片和后台账号**。要保留现有 Nginx 和 PostgreSQL，只将后台与评论迁入 Docker，请按[旧站迁移、备份与回滚](docs/host-docker.md)操作。
 
 准备迁移时，先按实际配置核对下表。路径为默认值。
 
@@ -82,9 +82,16 @@ docker compose ps
 | 后台路径、密码摘要、验证器和评论配置 | `/etc/blog/` |
 | 当前站点、历史构建、HTTPS 和反向代理 | `/srv/blog/live` 及其指向的 `builds/`、Nginx 配置和证书 |
 
-先做[异机备份和恢复演练](docs/deploy.md#备份)。切换前暂停写入和定时任务，补做最终备份。保留 Nginx 和宿主机 PostgreSQL 时，需要单独配置容器网络、文件权限、静态目录和两个接口的监听地址。普通桥接容器的 `127.0.0.1` 指向容器自身。
+先做[异机备份和恢复演练](docs/deploy.md#备份)。在独立、可信的项目副本运行 `sudo python3 deploy/host.py check`。确认原库行数、磁盘空间和[迁移条件](docs/host-docker.md#迁移前核对)，排空任务并暂停写入后，按需选择以下命令。
 
-开放写入前，核对文章、草稿、历史版本和评论数量，校验图片文件，测试登录、旧链接和发布。保留原服务和数据以便回切。恢复写入后若要回退，先处理切换期间新增的数据。
+| 操作 | 命令 |
+| --- | --- |
+| 备份并迁移到 Docker | `sudo python3 deploy/host.py migrate` |
+| 查看容器状态和数据库计数 | `sudo python3 deploy/host.py status` |
+| 单独做一次停写备份 | `sudo python3 deploy/host.py backup` |
+| 恢复原 systemd 服务，保留当前数据 | `sudo python3 deploy/host.py rollback` |
+
+迁移和备份期间动态接口会短暂中断，原静态页面继续由 Nginx 提供。默认快照写入 `/var/backups/blog-host`，可用 `--backup-dir` 指定外接盘。迁移后保留原服务程序，核对文章、评论、图片和登录后再开放写入。
 
 ## 本地预览
 

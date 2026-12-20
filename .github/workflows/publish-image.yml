@@ -33,6 +33,8 @@ jobs:
           persist-credentials: false
       - name: Check pull-only deployment
         run: bash test/compose-pull.sh
+      - name: Check host migration and rollback
+        run: python3 -B test/host-deploy.py
       - name: Build Rust, Java and the runtime image
         run: |
           echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_ENV"
