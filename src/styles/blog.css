@@ -477,7 +477,7 @@ html:has(.orbit-panel[open]) { overflow: hidden; }
 /* the date and the rest on the left, the share button on the right */
 .article-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px 20px; margin-top: 40px; }
 .article-meta { display: flex; flex-wrap: wrap; gap: 8px 16px; font-size: 13px; color: var(--text-3); }
-.article-title { margin-top: 14px; font: 600 clamp(34px, 5vw, 56px)/1.16 var(--font-display); letter-spacing: -.02em; }
+.article-title { margin-top: 14px; font: 600 clamp(34px, 5vw, 56px)/1.26 var(--font-display); letter-spacing: -.02em; }
 .article-lead { margin-top: 20px; font-size: 19px; line-height: 1.7; color: var(--text-2); }
 .article-tags { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 24px; }
 .article-tags a { height: 30px; display: inline-flex; align-items: center; padding: 0 12px; border: 1px solid var(--line); border-radius: 999px; font-size: 13px; color: var(--text-2); transition: border-color .2s, color .2s; }
@@ -1300,14 +1300,13 @@ a.cm-time:hover { color: var(--text-2); }
 .blog-pager { display: flex; align-items: center; justify-content: space-between; margin: 36px 0; font-size: 15px; color: var(--text-3); }
 .blog-pager a, .blog-pager button { color: var(--link); padding: 10px 0; }
 
+.blog-pager button { border: 0; background: none; cursor: pointer; }
+.blog-pager button:disabled { color: var(--text-3); opacity: .5; cursor: default; }
+
 /* Syntax scopes emitted by the native static renderer. */
-.codeblock .keyword, .codeblock .storage { color: #b3449a; }
-.codeblock .string { color: #c44135; }
-.codeblock .constant, .codeblock .numeric { color: #5c58c9; }
-.codeblock .comment { color: #788277; }
-.codeblock .entity.name { color: #267582; }
-[data-theme="dark"] .codeblock .keyword, [data-theme="dark"] .codeblock .storage { color: #ff82ad; }
-[data-theme="dark"] .codeblock .string { color: #ff9889; }
-[data-theme="dark"] .codeblock .constant, [data-theme="dark"] .codeblock .numeric { color: #c6bafd; }
-[data-theme="dark"] .codeblock .entity.name { color: #81deda; }
+.codeblock .keyword, .codeblock .storage { color: var(--x-kw); }
+.codeblock .string { color: var(--x-str); }
+.codeblock .constant, .codeblock .numeric { color: var(--x-num); }
+.codeblock .comment { color: var(--x-com); }
+.codeblock .entity.name { color: var(--x-fdecl); }
 .prose math[display="block"] { overflow-x:auto; padding: .5em 0; }

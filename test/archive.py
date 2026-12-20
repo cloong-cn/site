@@ -21,10 +21,31 @@ def exercise(browser, origin):
     page.wait_for_url('**/blog/archive/page/2/')
     assert page.locator('[data-list] .title').first.inner_text() not in titles
     query = page.locator('input[type=search]')
+    # Give all entries a common search term regardless of the fixture's tags.
+    def common_term(route):
+        response = route.fetch()
+        entries = response.json()
+        for entry in entries:
+            entry[4] = 'pagination-test'
+        route.fulfill(json=entries)
+
+    page.route('**/assets/search.*.json', common_term)
     query.fill(titles[0])
     result = page.locator('[data-matches] .title').first
     expect(result).to_have_text(titles[0])
     assert any('/assets/search.' in url for url in requests)
+    query.fill('pagination-test')
+    pager = page.locator('[data-matches] .blog-pager')
+    expect(pager.locator('button').first).to_be_disabled()
+    expect(pager.locator('button').first).to_have_css('opacity', '0.5')
+    pager.locator('button').last.click()
+    first = page.locator('[data-matches] .post-row a').first
+    expect(first).to_be_focused()
+    expect(first).to_be_in_viewport()
+    expect(pager).to_contain_text('2 /')
+    pager.locator('button').first.click()
+    expect(first).to_be_focused()
+    expect(pager).to_contain_text('1 /')
     query.fill('')
     expect(page.locator('[data-list]')).to_be_visible()
     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
