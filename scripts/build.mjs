@@ -914,6 +914,13 @@ if (!worker) await rm(OUT, { recursive: true, force: true, maxRetries: 5, retryD
 await mkdir(OUT, { recursive: true });
 
 const media = await createMedia({ root, out: OUT, log: (m) => console.log(m), mediaDir: MEDIA_DIR, galleryDir: GALLERY_DIR });
+if (args.has("--frontend-only")) {
+  await buildAssets();
+  await emit("native-enhance.js", await readFile(path.join(root, "src/scripts/native-enhance.js")));
+  const { frontend } = await import("../native/frontend.mjs");
+  await frontend(cfg, context("/"), OUT);
+  process.exit(0);
+}
 const fonts = await createFonts({ root, out: OUT, log: (m) => console.log(m) });
 const snapshotFile = path.join(process.env.SITE_CACHE_DIR || path.join(root, '.cache'), 'edit.json');
 const contextKey = createHash('sha256').update(JSON.stringify([cfg, process.version, new Date().getFullYear(),

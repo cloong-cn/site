@@ -1,0 +1,73 @@
+name: Native Rust services
+on:
+  push:
+    branches: [feature/full-rust, main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native:
+    strategy:
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      packages: write
+    services:
+      postgres:
+        image: postgres:15-alpine
+        env:
+          POSTGRES_PASSWORD: test-fixture-only
+        ports:
+          - 5432:5432
+        options: --health-cmd "pg_isready -U postgres" --health-interval 5s --health-retries 12
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - run: npm install --omit=dev --no-audit --no-fund
+      - name: Prepare disposable PostgreSQL 15 database
+        env:
+          PGPASSWORD: test-fixture-only
+        run: |
+          psql -h 127.0.0.1 -U postgres -f server/schema.sql
+          psql -h 127.0.0.1 -U postgres -v ON_ERROR_STOP=1 -c "ALTER ROLE blog_admin PASSWORD 'native-test'; ALTER ROLE blog_web PASSWORD 'native-test'"
+      - name: Test both databases and build minimal runtime image
+        env:
+          PG_TEST_PORT: 5432
+          NATIVE_FIXTURE_PASSWORD: native-test
+        run: bash native/native-bundle.sh
+      - name: Publish independent native image
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          tag="ghcr.io/${GITHUB_REPOSITORY,,}:native-$GITHUB_SHA-${{ matrix.arch }}"
+          docker tag site-native:local "$tag"
+          docker push "$tag"
+  publish:
+    needs: native
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          tag="ghcr.io/${GITHUB_REPOSITORY,,}:native-$GITHUB_SHA"
+          docker buildx imagetools create -t "$tag" "$tag-amd64" "$tag-arm64"
+          docker buildx imagetools inspect "$tag"

@@ -1,0 +1,73 @@
+# Isolated rehearsal only. Supply the paths and IDs of a disposable host clone.
+x-runtime: &runtime
+  image: ${NATIVE_IMAGE:?select a tested native image}
+  network_mode: host
+  init: true
+  restart: "no"
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  ulimits:
+    nofile: 4096
+  stop_grace_period: 45s
+  logging:
+    driver: local
+    options: {max-size: "5m", max-file: "3"}
+
+services:
+  admin:
+    <<: *runtime
+    mem_limit: 1g
+    memswap_limit: 1g
+    pids_limit: 512
+    user: "${ADMIN_UID:?}:${ADMIN_GID:?}"
+    volumes:
+      - type: bind
+        source: ${NATIVE_SITE:?isolated blog directory}
+        target: /srv/blog
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${NATIVE_SETTINGS:?isolated configuration}/admin.properties
+        target: /settings/service.properties
+        read_only: true
+        bind: {create_host_path: false}
+    tmpfs:
+      - /tmp
+      - /srv/blog/.ssh:ro
+      - /srv/blog/repo.git:ro
+      - /srv/blog/src:ro
+    command: [admin, --config, /settings/service.properties]
+    healthcheck:
+      test: ["CMD", "bash", "-ec", "echo > /dev/tcp/127.0.0.1/18788"]
+      interval: 4s
+      timeout: 3s
+      retries: 12
+
+  comments:
+    <<: *runtime
+    mem_limit: 300m
+    memswap_limit: 300m
+    pids_limit: 256
+    user: "${COMMENTS_UID:?}:${COMMENTS_GID:?}"
+    volumes:
+      - type: bind
+        source: ${NATIVE_SITE:?isolated blog directory}
+        target: /srv/blog
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${NATIVE_SETTINGS:?isolated configuration}/comments.properties
+        target: /settings/service.properties
+        read_only: true
+        bind: {create_host_path: false}
+    tmpfs:
+      - /tmp
+      - /srv/blog/.ssh:ro
+      - /srv/blog/repo.git:ro
+      - /srv/blog/src:ro
+    command: [comments, --config, /settings/service.properties]
+    healthcheck:
+      test: ["CMD", "bash", "-ec", "echo > /dev/tcp/127.0.0.1/18787"]
+      interval: 4s
+      timeout: 3s
+      retries: 12

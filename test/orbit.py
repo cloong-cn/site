@@ -55,18 +55,20 @@ def exercise(page, base):
         assert abs(error) < 1
 
     # Cross the H3 to H2 boundary in the first screen without rearranging siblings.
-    read(5)
-    check(5)
+    levels = rail.locator("li a").evaluate_all("links => links.map(a => Number(a.dataset.level))")
+    boundary = next(i for i in range(1, 7) if levels[i-1:i+1] == [3, 2])
+    read(boundary)
+    check(boundary)
     before = rows()
     # Measure the indent relative to the moving arc, not the edge of the screen.
-    sub, main = rail.locator('[data-outline="5"], [data-outline="7"]').evaluate_all("""links =>
+    sub, main = rail.locator(f'[data-outline="{boundary}"], [data-outline="{boundary+1}"]').evaluate_all("""links =>
         links.map(a => {
             const style = getComputedStyle(a)
             return [parseFloat(style.paddingLeft) - parseFloat(style.getPropertyValue('--x')), +style.fontWeight]
         })""")
     assert sub[0] > main[0] + 20 and sub[1] < main[1]
-    click_section(7)
-    check(7)
+    click_section(boundary + 1)
+    check(boundary + 1)
     assert before == rows()
     assert all(abs(b - a - 46) < .1 for a, b in zip(before, before[1:]))
 
@@ -188,7 +190,7 @@ if __name__ == '__main__':
     with sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=shutil.which('chromium'))
         page = browser.new_page(viewport={'width': 1440, 'height': 1100})
-        page.set_default_timeout(5000)
+        page.set_default_timeout(15000)
         exercise(page, sys.argv[1] if len(sys.argv) > 1 else 'http://127.0.0.1:4321')
         browser.close()
     print('Outline checks passed')

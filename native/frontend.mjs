@@ -1,0 +1,30 @@
+// Compile browser bundles and static UI fragments once, without loading posts or server data.
+import { writeFile, mkdir } from 'node:fs/promises';
+import { layout } from '../src/templates/layout.mjs';
+import { adminPage, trapPage, shareButton, orbitNav, comments, archivePage, blogHomePage } from '../src/templates/blog.mjs';
+import { homePage } from '../src/templates/home.mjs';
+import { topNav } from '../src/templates/util.mjs';
+
+export async function frontend(config, ctx, out) {
+  const cfg = { ...config, url: '', name: '@@NAME@@', brand: '@@BRAND@@', title: '@@TITLE@@',
+    role: '@@ROLE@@', hero: { intro: '@@INTRO@@', now: '@@NOW@@' }, blog: { lead: '@@LEAD@@' }, links: [], hasGallery: true, work: { projects: [{}] } };
+  for (const [dir, page] of [['_admin', adminPage(config, ctx)], ['_trap', trapPage(config, ctx)]]) {
+    await mkdir(out + '/' + dir, { recursive: true });
+    await writeFile(out + '/' + dir + '/index.html', layout(config, ctx, page));
+  }
+  const shell = layout(cfg, ctx, { path: '@@URL@@', image: '@@IMAGE@@', description: '@@DESCRIPTION@@',
+    scripts: ['site-core.js'], bodyClass: '@@CLASS@@', body: '@@BODY@@', head: '@@HEAD@@', ogType: '@@TYPE@@' });
+  const orbit = orbitNav([{ level: 2, href: '#x', title: 'x' }], '@@MINUTES@@')
+    .replace(/<ol>.*?<\/ol>/, '<ol>@@ITEMS@@</ol>').replace('共 1 节', '共 @@COUNT@@ 节').replace('>01<', '>@@PADDED@@<');
+  const archive = archivePage(cfg, ctx, [], []).body.split('<main')[1]
+    .replace('data-archive>', 'data-archive data-index="@@INDEX@@" data-size="50">')
+    .replace('data-count>0', 'data-count>@@COUNT@@').replace('class="count">0', 'class="count">@@COUNT@@')
+    .replace('</button>', '</button>@@TAGS@@').replace('<div data-list>', '<div data-list>@@LIST@@');
+  const blog = (issues) => '<main' + blogHomePage(cfg, ctx, [], [], issues).body.split('<main')[1]
+    .replace('<p class="empty">还没有发布技术笔记。</p>', '@@FEATURE@@')
+    .replace('<div class="archive-foot">', '@@ROWS@@<div class="archive-foot">');
+  const parts = { blog: blog([]), withWeekly: blog([{}]), files: ctx.files, shell, orbit, archive: '<main' + archive, home: homePage(cfg, ctx).body,
+    share: shareButton(), comments: comments(cfg, ctx, { slug: 'NATIVESLUG' }),
+    nav: Object.fromEntries(['blog','work','about','gallery'].map(current => [current, topNav(cfg,ctx,{ current })])) };
+  await writeFile(out + '/frontend.json', JSON.stringify(parts));
+}

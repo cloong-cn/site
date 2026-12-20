@@ -16,3 +16,4 @@ server/*.properties
 .env
 
 /engine/target/
+/native/target/

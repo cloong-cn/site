@@ -277,7 +277,7 @@ function outline(post) {
   return heads.length >= 2 ? heads : [];
 }
 
-function orbitNav(items, minutes) {
+export function orbitNav(items, minutes) {
   return `<button type="button" class="orbit-toggle" aria-haspopup="dialog" aria-controls="orbit-panel" aria-label="打开文章目录" title="点按打开目录，上下滑动换章">
 <svg class="orbit-grip" width="34" height="150" viewBox="0 0 34 150" fill="none" stroke="currentColor" aria-hidden="true">
 <path d="M35 0 Q21 16 17 48 M17 102 Q21 134 35 150" opacity=".64"/>
@@ -392,7 +392,7 @@ ${toc.length ? orbitNav(toc, post.minutes) : ''}`,
 }
 
 /* the article's share button: its menu (copy the link, a picture to share, X, Weibo) is built by share.js */
-function shareButton() {
+export function shareButton() {
   return `<button class="share-btn" type="button" data-share aria-haspopup="menu" aria-expanded="false"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 10V2.2M5 4.8 8 1.8l3 3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M5.2 7H4a1.5 1.5 0 0 0-1.5 1.5v4.8A1.5 1.5 0 0 0 4 14.8h8a1.5 1.5 0 0 0 1.5-1.5V8.5A1.5 1.5 0 0 0 12 7h-1.2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>分享</button>`;
 }
 
@@ -468,7 +468,7 @@ const DEMO = [
 
 /* the comment section: an empty frame; comments.js fills it from the comment service once the reader gets near it,
    and leaves it hidden when the service cannot be reached */
-function comments(cfg, ctx, post) {
+export function comments(cfg, ctx, post) {
   if (!commentsOn(cfg, post) || (ctx.preview && !ctx.demo)) return '';
   const demo = ctx.demo ? `<script type="application/json" id="cm-demo">${JSON.stringify(DEMO.map((c) => ({ ...c, name: c.owner ? cfg.name : c.name, at: Date.now() - c.ago }))).replace(/</g, '\\u003c')}</script>` : '';
   return `<section class="comments" id="comments" data-comments data-post="${esc(post.slug)}" data-api="${esc(cfg.comments.api || '/api/comments')}"${ctx.dev ? ' data-dev' : ''}${demo ? ' data-demo' : ''} aria-labelledby="comments-title" hidden>

@@ -98,7 +98,7 @@ pub fn text<'a>(v: &'a Value, k: &str) -> &'a str {
 
 // The renderer supplies posts in date and locale-aware slug order. Stable indices
 // serve as tie breakers and keep cross-references out of the serialized graph.
-fn relationships(posts: &[Value]) -> (Vec<Value>, Vec<Vec<usize>>) {
+pub(crate) fn relationships(posts: &[Value]) -> (Vec<Value>, Vec<Vec<usize>>) {
     let mut series = HashMap::new();
     let mut groups: Vec<Vec<usize>> = vec![];
     let mut tags: HashMap<&str, Vec<usize>> = HashMap::new();

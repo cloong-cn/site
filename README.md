@@ -4,6 +4,8 @@
 
 [实现细节](content/blog/how-this-blog-works.md) · [Docker 一键部署](#docker-一键部署) · [已有 Nginx 和 PostgreSQL](#已有-nginx-和-postgresql) · [本地预览](#本地预览) · [纯静态部署](#纯静态部署) · [部署编辑后台](docs/deploy.md) · [思源笔记](#从思源笔记发布) · [AI 周报](docs/weekly.md) · [写作指南](docs/writing.md) · [Rust 构建与性能对比](docs/engines.md)
 
+**Rust 试运行版**　[四阶段迁移与验证](docs/native.md)介绍独立镜像、原数据库兼容测试和回退步骤。下文的默认部署仍使用 Java 服务和带 Node.js 回退的构建引擎。
+
 ## 功能亮点
 
 - **主页与博客**　主页展示星球和自我介绍，顶栏可直接进入作品、关于和博客。博客将推荐文章与「此刻」并排展示，支持主题筛选和归档搜索。「此刻」显示近况、当地时间、时差和天气预报。
