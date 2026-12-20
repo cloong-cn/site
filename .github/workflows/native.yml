@@ -62,6 +62,7 @@ jobs:
           docker tag site-native:local "$tag"
           docker push "$tag"
   publish:
+    concurrency: native-main-release
     needs: native
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
@@ -69,10 +70,36 @@ jobs:
       contents: read
       packages: write
     steps:
-      - env:
+      - name: Publish native release and promote verified main
+        env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          tag="ghcr.io/${GITHUB_REPOSITORY,,}:native-$GITHUB_SHA"
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          tag="$image:native-$GITHUB_SHA"
           docker buildx imagetools create -t "$tag" "$tag-amd64" "$tag-arm64"
-          docker buildx imagetools inspect "$tag"
+          digest() {
+            docker buildx imagetools inspect "$1" | awk '/^Digest:/ {print $2}'
+          }
+          native=$(digest "$tag")
+          [[ "$native" =~ ^sha256:[0-9a-f]{64}$ ]]
+
+          # Preserve the exact last Java main index, including both architectures.
+          if [[ "$image" == ghcr.io/cloong-cn/site ]]; then
+            legacy=sha256:483eda574658d76f97c844a76a57c21d66564ebc9314bcc10703860026a24eec
+            rollback="$image:java-rollback"
+            if ! docker buildx imagetools inspect "$rollback" >/dev/null; then
+              docker buildx imagetools create -t "$rollback" "$image@$legacy"
+            fi
+            [[ "$(digest "$rollback")" == "$legacy" ]]
+            echo "Java rollback: \`$rollback\` ($legacy)" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          # An older build or re-run must not move the floating tag backwards.
+          head=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')
+          if [[ "$head" != "$GITHUB_SHA" ]]; then
+            echo "main advanced, keeping only $tag"
+            exit 0
+          fi
+          docker buildx imagetools create -t "$image:main" "$image@$native"
+          [[ "$(digest "$image:main")" == "$native" ]]
+          echo "NATIVE_IMAGE=$image@$native" >> "$GITHUB_STEP_SUMMARY"

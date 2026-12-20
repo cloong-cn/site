@@ -738,7 +738,7 @@ SystemCallFilter=@system-service
 2. **改程序，服务器从源码部署**。把代码推到自己服务器的 Git 裸仓库，部署钩子在服务器上安装依赖，用新代码和上次发布的内容构建。
 3. **改程序，服务器用 Docker 部署**。把代码推到 GitHub 的 `main`。GitHub Actions 分别在 AMD64 和 ARM64 上编译 Rust、打包 Java，再把它们和 Node.js 放进镜像。两边都要实际生成一次页面，再临时隐藏 Rust 程序，检查 Node.js 接手后首页、文章、站点地图和 RSS 是否一致。
 
-测试通过后，GitHub Container Registry 会收到带提交号和 `main` 标签的镜像。服务器上的站长决定何时运行 `bash deploy/compose.sh`。这一步拉取程序，启动后台，再用站点自己的内容生成页面。服务器省下了 Rust 工具链和编译缓存，仍需给图片、构建版本和旧镜像留空间。
+测试通过后，GitHub Container Registry 用 `java` 和 `sha-<提交号>` 标记这套 Java 镜像。全 Rust 镜像使用 `main` 和 `native-<提交号>`，切换前的 Java 版本保留在 `java-rollback`。服务器上的站长决定何时运行 `bash deploy/compose.sh`。这一步拉取程序，启动后台，再用站点自己的内容生成页面。服务器省下了 Rust 工具链和编译缓存，仍需给图片、构建版本和旧镜像留空间。
 
 这也解释了为什么改了 GitHub 里的这篇示例文章，线上同名文章却没有变化。使用后台管理的站点从数据库导出正文，想更新它，得在后台打开原文，核对修改，再发布一次。
 

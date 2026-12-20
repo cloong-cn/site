@@ -12,7 +12,7 @@ docker compose config --format json > default.json
 BLOG_IMAGE=ghcr.io/example/test:sha-abc SITE_BUILD_ENGINE=node docker compose config --format json > override.json
 python3 - <<'PY'
 import json
-for config, image, engine in [('default', 'ghcr.io/cloong-cn/site:main', 'rust'),
+for config, image, engine in [('default', 'ghcr.io/cloong-cn/site:java', 'rust'),
                               ('override', 'ghcr.io/example/test:sha-abc', 'node')]:
     with open(config + '.json') as f:
         services = json.load(f)['services']

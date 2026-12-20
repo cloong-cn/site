@@ -6,13 +6,15 @@
 
 ## 镜像发布与访问
 
-向 `main` 推送或在 GitHub Actions 选择 `main` 手动运行 **Build and publish site image**。工作流使用自带的 `GITHUB_TOKEN`，需允许读取代码和写入 Packages。Linux AMD64 和 ARM64 分别编译并验证 Rust、Node.js 自动回退，两边都通过后才发布 `ghcr.io/cloong-cn/site:main` 和 `sha-<完整提交哈希>`。工作流不会登录服务器。Fork 请用 `BLOG_IMAGE` 指定自己的小写仓库路径。
+向 `main` 推送或在 GitHub Actions 选择 `main` 手动运行 **Build and publish site image**。工作流使用自带的 `GITHUB_TOKEN`，需允许读取代码和写入 Packages。Linux AMD64 和 ARM64 分别编译并验证 Rust、Node.js 自动回退，两边都通过后才发布 `ghcr.io/cloong-cn/site:java` 和 `sha-<完整提交哈希>`。工作流不会登录服务器。Fork 请用 `BLOG_IMAGE` 指定自己的小写仓库路径。
 
 首次部署请确认工作流已成功。GHCR 新包通常默认为私有。在服务器用有权读取该包的 GitHub 账号登录，密码提示处输入带 `read:packages` 权限的个人访问令牌（classic）。不要把令牌写进项目或 `.env`。公开镜像可跳过登录，公开前请检查镜像内的站点配置和内容。
 
 ```bash
 docker login ghcr.io -u YOUR_GITHUB_USER
 ```
+
+**旧站更新提示**　`main` 已切换为[全 Rust 镜像](native.md)。旧版 compose.yaml 和 .env 不能继续引用 `:main`。先更新 Compose 文件并检查环境变量，或在 .env 写入 `BLOG_IMAGE=ghcr.io/cloong-cn/site:java-rollback` 固定到切换前的 Java 版。请勿在旧工作流历史提交上重新执行发布任务，以免覆盖新标签。
 
 ## 旧站迁移、更新与回滚
 
@@ -24,7 +26,7 @@ bash deploy/compose.sh
 
 脚本先拉取应用镜像，拉取失败就退出。成功后执行 `docker compose up -d --no-build --pull missing --wait`，缺少的 PostgreSQL、Caddy 镜像会自动下载。服务器无需编译程序。旧镜像和历史构建缓存不会自动清理，可用 `docker system df` 查看占用。
 
-要回滚应用版本，把目标工作流摘要中的整行 `BLOG_IMAGE=ghcr.io/cloong-cn/site:sha-<完整提交哈希>` 写入或更新到 `.env`，再运行 `bash deploy/compose.sh`。这会固定版本，移除该行并再次运行即可跟随 `main`。切换镜像不会恢复数据库。
+要回滚应用版本，把目标工作流摘要中的整行 `BLOG_IMAGE=ghcr.io/cloong-cn/site:sha-<完整提交哈希>` 写入或更新到 `.env`，再运行 `bash deploy/compose.sh`。这会固定版本，移除该行并再次运行即可跟随 `java`。切换镜像不会恢复数据库。
 
 ## 部署到自己的域名
 

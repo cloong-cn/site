@@ -58,14 +58,14 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - name: Publish both architectures under the commit and main tags
+      - name: Publish the Java compatibility image
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           image="ghcr.io/${GITHUB_REPOSITORY,,}"
           commit="$image:sha-$GITHUB_SHA"
-          docker buildx imagetools create -t "$commit" -t "$image:main" \
+          docker buildx imagetools create -t "$commit" -t "$image:java" \
             "$commit-amd64" "$commit-arm64"
           docker buildx imagetools inspect "$commit"
           echo "BLOG_IMAGE=$commit" >> "$GITHUB_STEP_SUMMARY"

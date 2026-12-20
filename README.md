@@ -4,7 +4,7 @@
 
 [实现细节](content/blog/how-this-blog-works.md) · [Docker 一键部署](#docker-一键部署) · [已有 Nginx 和 PostgreSQL](#已有-nginx-和-postgresql) · [本地预览](#本地预览) · [纯静态部署](#纯静态部署) · [部署编辑后台](docs/deploy.md) · [思源笔记](#从思源笔记发布) · [AI 周报](docs/weekly.md) · [写作指南](docs/writing.md) · [Rust 构建与性能对比](docs/engines.md)
 
-**Rust 试运行版**　[四阶段迁移与验证](docs/native.md)介绍独立镜像、原数据库兼容测试和回退步骤。Rust 单机版默认选用 SQLite，已有 PostgreSQL 的站点请先做[备份和迁移演练](docs/native.md#从-postgresql-迁移到-sqlite)。新建单机站可参考 [Rust 双容器共享 SQLite](docs/native.md#单机-sqlite-演练)。正式切换请先核对[自动重启、每日备份和恢复验证](docs/native.md#生产启动与每日备份)。下文的默认部署仍使用 Java 服务和带 Node.js 回退的构建引擎。
+**全 Rust 镜像**　`ghcr.io/cloong-cn/site:main` 跟随全 Rust 版本。切换前的 Java 镜像固定保留在 `java-rollback`。　[四阶段迁移与验证](docs/native.md)介绍独立镜像、原数据库兼容测试和回退步骤。Rust 单机版默认选用 SQLite，已有 PostgreSQL 的站点请先做[备份和迁移演练](docs/native.md#从-postgresql-迁移到-sqlite)。新建单机站可参考 [Rust 双容器共享 SQLite](docs/native.md#单机-sqlite-演练)。正式切换请先核对[自动重启、每日备份和恢复验证](docs/native.md#生产启动与每日备份)。下文的默认部署仍使用 Java 服务和带 Node.js 回退的构建引擎。
 
 ## 功能亮点
 
@@ -63,7 +63,7 @@ docker compose run --rm --no-deps init cat /keys/login
 | 推送代码到 GitHub 的 `main` | [GitHub Actions](.github/workflows/publish-image.yml) 编译 Rust 和 Java，测试两个架构及自动回退 | 测试通过后发布到 GHCR，服务器不会自动更新 |
 | 更新 Compose 站点 | 服务器拉取镜像并启动服务 | 使用已有内容重新生成页面，沿用原数据卷 |
 
-默认镜像为 `ghcr.io/cloong-cn/site:main`。服务器无需安装 Cargo、JDK 或 Node.js。等工作流成功后，在原部署目录执行以下命令。如果部署文件有变化，先同步这两个文件，保留原 `.env` 和 Compose 项目名。
+本节的 Java Compose 默认拉取 `ghcr.io/cloong-cn/site:java`。**旧站首次更新前必须同步新版 compose.yaml，或在 .env 显式设置 BLOG_IMAGE=ghcr.io/cloong-cn/site:java-rollback。** 旧版初始化命令与新的全 Rust `main` 不兼容。服务器无需安装 Cargo、JDK 或 Node.js。等工作流成功后，在原部署目录执行以下命令。如果部署文件有变化，先同步这两个文件，保留原 `.env` 和 Compose 项目名。
 
 ```bash
 bash deploy/compose.sh

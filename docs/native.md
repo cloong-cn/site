@@ -2,7 +2,9 @@
 
 新程序 `site-native` 有三个入口。`comments` 处理评论，`admin` 负责编辑和发布，`build` 可以单独构建本地文章目录。镜像包含 Rust 可执行文件、浏览器资源和 AVIF 编解码工具。制作前端包时仍用 Node.js 和 esbuild。浏览器继续运行现有的 JavaScript 和 CSS。
 
-默认镜像、发行标签、线上数据库、旧的部署脚本和回退机制保持原样。新镜像采用独立的 `native-<完整提交号>` 标签。原来的 `deploy/host.py` 仍按旧镜像的命令、目录和检查逻辑工作，不能把新镜像直接填到它的配置里。
+GHCR 的 `ghcr.io/cloong-cn/site:main` 跟随通过双架构测试的全 Rust 版本。每次发布同时保留 `native-<完整提交号>`。正式迁移时建议使用 Actions 摘要中的 NATIVE_IMAGE 固定镜像摘要。
+
+旧 Java 部署继续使用 `java` 或 `sha-<完整提交号>`。切换前的双架构 Java 镜像固定在 `ghcr.io/cloong-cn/site:java-rollback`，对应提交 `9cf5b00`，摘要 `sha256:483eda574658d76f97c844a76a57c21d66564ebc9314bcc10703860026a24eec`。回退时恢复原 Java 部署配置并核对迁移后新增写入。更换标签不会反向迁移数据库。原来的 `deploy/host.py` 仍按旧镜像的命令、目录和检查逻辑工作，不能把新镜像直接填到它的配置里。
 
 ## 四阶段验收
 
@@ -24,7 +26,7 @@ npm install --omit=dev --no-audit --no-fund
 bash native/native-bundle.sh
 ```
 
-工作流 `.github/workflows/native.yml` 为 amd64 与 arm64 分别构建，在隔离的 SQLite 和 PostgreSQL 15 上用真实 HTTP 请求进行测试。分支和 PR 只检查，进入 main 后才发布独立标签。测试脚本会创建、更新和撤下文章，请勿给它传线上数据库。GitHub 上私有包需要有读取权限的账号登录 ghcr.io。
+工作流 `.github/workflows/native.yml` 为 amd64 与 arm64 分别构建，在隔离的 SQLite 和 PostgreSQL 15 上用真实 HTTP 请求进行测试。分支和 PR 只检查，进入 main 后才发布版本标签并更新 main 镜像。测试脚本会创建、更新和撤下文章，请勿给它传线上数据库。GitHub 上私有包需要有读取权限的账号登录 ghcr.io。
 
 仅构建示例静态站、执行 SQLite 集成测试及性能测试可以运行以下命令。输出目录必须是新路径，前端打包会重建自己的输出目录。
 

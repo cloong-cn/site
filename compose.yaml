@@ -1,5 +1,5 @@
 x-app: &app
-  image: ${BLOG_IMAGE:-ghcr.io/cloong-cn/site:main}
+  image: ${BLOG_IMAGE:-ghcr.io/cloong-cn/site:java}
 
 services:
   init:
