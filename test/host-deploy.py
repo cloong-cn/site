@@ -65,6 +65,41 @@ class HostTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn('Docker', result.stdout)
 
+    def test_trial_rejects_late_fallback(self):
+        # Exercise the real wrapper with a binary that reports success but omits RSS.
+        for name in ('src/scripts', 'src/engine/target/release', 'content', 'media', 'builds', '.cache'):
+            (self.root / name).mkdir(parents=True)
+        scripts = self.root / 'src/scripts'
+        (scripts / 'build-site.mjs').write_bytes((host.COMPOSE.parent / 'scripts/build-site.mjs').read_bytes())
+        (scripts / 'build.mjs').write_text("""
+import {writeFileSync, mkdirSync} from 'node:fs';
+const out = process.env.OUT_DIR;
+mkdirSync(out, {recursive: true});
+for (const name of ['index.html', 'rss.xml', 'sitemap.xml', 'robots.txt'])
+    writeFileSync(out + '/' + name, 'ok');
+""")
+        binary = self.root / 'src/engine/target/release/site-build'
+        binary.write_text("""#!/bin/sh
+set -e
+node scripts/build.mjs
+echo 'Rust built 1 pages, 0 precompressed, 0 reused in 1 ms'
+if [ "$MISS_RSS" = 1 ]; then mv "$OUT_DIR/rss.xml" "$OUT_DIR/other"; fi
+""")
+        binary.chmod(0o755)
+        check = host.BUILD_CHECK.replace('/app/engine', '/srv/blog/src/engine')
+        check = check.replace('/srv/blog', str(self.root)).replace('/app/.cache', str(self.root / '.cache'))
+        for missing in ('0', '1'):
+            result = host.subprocess.run(['bash', '-c', check], capture_output=True, text=True,
+                                         env=dict(os.environ, SITE_PREBUILT='1', MISS_RSS=missing))
+            self.assertIn('Rust built', result.stdout)
+            self.assertFalse(list((self.root / '.cache').glob('preflight.*')))
+            if missing == '1':
+                self.assertIn('自动回退到 Node.js', result.stdout)
+                self.assertIn('不能用回退结果代替', result.stderr)
+                self.assertNotEqual(result.returncode, 0)
+            else:
+                self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_limits_required(self):
         for result in ('false true true', 'true false true', 'true true false'):
             with patch.object(host, 'read', return_value=result), self.assertRaises(RuntimeError):

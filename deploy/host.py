@@ -204,7 +204,12 @@ for engine in rust node; do
     export SITE_BUILD_ENGINE="$engine" OUT_DIR="$scratch/$engine" SITE_CACHE_DIR="$scratch/cache-$engine"
     node scripts/build-site.mjs 2>&1 | tee "$scratch/$engine.log"
     if [ "$engine" = rust ]; then
-        grep -q 'Rust built' "$scratch/rust.log" || { echo 'Rust 试构建未成功，不能用回退结果代替'; exit 1; }
+        # The wrapper may retry after Rust prints its summary but fails output validation.
+        if ! grep -Eq '^Rust built [0-9]+ pages,' "$scratch/rust.log" ||
+           grep -Fq -e '自动回退到 Node.js' -e '使用 Node.js 构建站点' "$scratch/rust.log"; then
+            echo 'Rust 试构建未独立完成，不能用回退结果代替' >&2
+            exit 1
+        fi
     fi
     for file in index.html rss.xml sitemap.xml robots.txt; do test -s "$OUT_DIR/$file"; done
 done

@@ -17,7 +17,8 @@ run_engine() {
       cat /tmp/build.log >&2
       if grep -q "编译 Rust" /tmp/build.log; then exit 1; fi
       if [ "$1" = rust ]; then
-        grep -q "Rust built" /tmp/build.log
+        grep -Eq "^Rust built [0-9]+ pages," /tmp/build.log
+        if grep -Fq -e "自动回退到 Node.js" -e "使用 Node.js 构建站点" /tmp/build.log; then exit 1; fi
       else
         grep -q "自动回退到 Node.js" /tmp/build.log
       fi

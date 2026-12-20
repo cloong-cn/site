@@ -6,7 +6,7 @@
 
 ## 迁移前核对
 
-- 适用于 Ubuntu 24.04 等使用 systemd 的 Linux，Python 3.9+、GNU tar、PostgreSQL 客户端、Docker Engine 和 Compose v2.24+。使用本机默认 Docker 上下文，禁用用户命名空间重映射。确认当前登录账号可使用 sudo。私有镜像先用 `sudo docker login ghcr.io` 登录。
+- 适用于 Ubuntu 24.04 等使用 systemd 的 Linux，Python 3.9+、GNU tar、PostgreSQL 客户端、Docker Engine 和 Compose v2.24+。使用本机默认 Docker 上下文，禁用用户命名空间重映射。确认当前登录账号可使用 sudo。可先匿名读取公开镜像。若拉取提示需要认证，使用有包读取权限的账号执行 `sudo docker login ghcr.io`，在密码提示处输入带 `read:packages` 的 classic PAT。不要将令牌写进命令、脚本或日志。
 - 原来的 `blog-admin` 和 `blog-comments` 正在运行，用户分别是 `blog`、`blog-comments`。配置为 `/etc/blog/admin.properties` 和 `comments.properties`，使用模板的单行写法，数据库密码保存在各自的配置文件里。仅使用环境变量提供密码的站点需先安全地配置凭据。
 - 两个服务均连接同一台本机 PostgreSQL，`db.host=127.0.0.1`。系统用户 postgres 能通过 `/var/run/postgresql` 的同端口套接字访问同一实例。确认库名、表结构与当前版本兼容，尤其是历史版本、相册和周报表。此脚本不升级表结构。
 - Nginx 继续使用原证书、后台秘密路径、反向代理和 `/srv/blog/live`。确认首页、旧文、评论和后台原本可用。要求已有 `builds/`、`content/`、`media/`、`src/`、`.ssh/`、`repo.git/`、`.deploy.lock`，且 `live` 指向 `builds/` 中的一个版本。使用外部媒体目录、符号链接、其他端口或定制 systemd 单元时，先适配并在副本上验证。
@@ -28,7 +28,24 @@
 
 在独立、可信、仅管理员可修改的项目副本里运行，避免从旧站可写的 `/srv/blog/src` 执行 root 脚本。只需保留 `compose.nginx.yaml` 和 `deploy/host.py` 的相对路径。默认固定到 [ca88b74 的双架构镜像](https://github.com/cloong-cn/site/actions/runs/50610047206)，本机缺少时才拉取。需要其他版本时，给 check 和 migrate 传入相同的 `--image ghcr.io/cloong-cn/site@sha256:完整摘要`。功能分支只运行迁移检查，不会上传镜像。
 
-部署钩子仍按旧方式安装在裸仓库里。建议迁移前先核对并同步新版 [post-receive](../deploy/post-receive)。新版在拿到发布锁后检查 `/var/lib/blog-host/systemd.json`，只要记录存在就跳过检出、构建和 systemd 重启。状态目录允许穿过，记录只供 root 读取。脚本仍会停用已安装的旧钩子，回滚时恢复其权限。
+迁移脚本只切换旧钩子的执行权限，不会升级其内容。迁移前从同一份可信的分支副本取出 [post-receive](../deploy/post-receive)，对比已安装版本。
+
+```bash
+hook=/srv/blog/repo.git/hooks/post-receive
+bash -n deploy/post-receive
+sudo diff -u "$hook" deploy/post-receive
+```
+
+`diff` 返回 1 表示存在差异。如果有本机定制，先合并并检查差异。只在确认可以替换、尚未迁移且没有 Git 推送时，备份旧钩子并安装新版。
+
+```bash
+sudo test ! -e /var/lib/blog-host/systemd.json &&
+  sudo install -m 600 "$hook" "/root/post-receive.$(date +%Y%m%d-%H%M%S).bak" &&
+  sudo install -o blog -g blog -m 755 deploy/post-receive "$hook" &&
+  sudo cmp "$hook" deploy/post-receive
+```
+
+新版在拿到发布锁后检查 `/var/lib/blog-host/systemd.json`，只要记录存在就跳过检出、构建和 systemd 重启。状态目录允许穿过，记录只供 root 读取。脚本仍会停用已安装的旧钩子，回滚时恢复其权限。
 
 ```bash
 sudo python3 deploy/host.py check
