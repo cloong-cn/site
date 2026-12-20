@@ -33,7 +33,9 @@ fn load(cfg: &Props) -> Result<V> {
     );
     if !key.is_empty() && digest != v["config"] {
         v["config"] = json!(digest);
-        let list = v["sources"].as_array_mut().unwrap();
+        let list = v["sources"]
+            .as_array_mut()
+            .context("invalid push sources")?;
         list.retain(|x| x["id"] != "config");
         list.push(source("配置文件接口", "config", key));
         store(cfg, &v)?;
@@ -56,10 +58,12 @@ fn visible(c: &Props, v: &V) -> bool {
     v["id"] != "config" || !c.get("ingest.token", "").is_empty()
 }
 pub fn sources(a: &App, s: &State, route: &str, input: &V) -> Result<Reply> {
-    let _lock = s.sources.lock().unwrap();
+    let _lock = s.sources.checked_lock()?;
     let cfg = &a.cfg;
     let mut v = load(cfg)?;
-    let list = v["sources"].as_array_mut().unwrap();
+    let list = v["sources"]
+        .as_array_mut()
+        .context("invalid push sources")?;
     let name = text(input, "name").trim();
     let id = text(input, "id");
     let issue = matches!(route, "sources/create" | "sources/rotate");
@@ -113,7 +117,9 @@ pub fn sources(a: &App, s: &State, route: &str, input: &V) -> Result<Reply> {
     if route != "sources" {
         store(cfg, &v)?;
     }
-    let list = v["sources"].as_array_mut().unwrap();
+    let list = v["sources"]
+        .as_array_mut()
+        .context("invalid push sources")?;
     list.retain(|x| visible(cfg, x));
     for x in list.iter_mut() {
         x.as_object_mut().context("source")?.remove("hash");
@@ -235,7 +241,7 @@ pub fn receive(a: &App, s: &State, r: &mut Request, route: &str) -> Result<Reply
         .take(115)
         .collect::<String>();
         let p = json!({"title":title,"slug":format!("ai-weekly-{year}-w{n:02}"),"date":date,"tags":["AI","每周速报"],"extra":["series: AI 周报"],"body":body});
-        return a.db.lock().unwrap().tx(|db| {
+        return a.db.checked_lock()?.tx(|db| {
             if db.q("INSERT INTO weekly_receipt(digest) VALUES($1) ON CONFLICT DO NOTHING RETURNING digest", &[&hash(text(&v, "id").as_bytes())])?.is_empty() {
                 return ok(json!({"status":"duplicate"}));
             }
@@ -244,11 +250,11 @@ pub fn receive(a: &App, s: &State, r: &mut Request, route: &str) -> Result<Reply
         });
     }
     {
-        let _lock = s.sources.lock().unwrap();
+        let _lock = s.sources.checked_lock()?;
         auth(cfg, &load(cfg)?, &key)?;
     }
     let data = input(r, 2100000)?;
-    let _lock = s.sources.lock().unwrap();
+    let _lock = s.sources.checked_lock()?;
     let mut state = load(cfg)?;
     let i = auth(cfg, &state, &key)?;
     let slug = text(&data, "slug");
@@ -275,11 +281,13 @@ pub fn receive(a: &App, s: &State, r: &mut Request, route: &str) -> Result<Reply
         )?;
         let mut p = json!({"title":data["title"],"slug":slug,"date":data["date"],"body":data["markdown"],"tags":data["tags"]});
         if slug.starts_with("ai-weekly-")
-            || data["tags"].as_array().unwrap().contains(&json!("AI 周报"))
+            || data["tags"]
+                .as_array()
+                .is_some_and(|tags| tags.contains(&json!("AI 周报")))
         {
             p["extra"] = json!(["series: AI 周报"])
         }
-        a.db.lock().unwrap().tx(|db| {
+        a.db.checked_lock()?.tx(|db| {
             let old = db.q("SELECT id,version,published_revision,deleted_at,publish_at,description,cover,comments,extra FROM post WHERE slug=$1 ORDER BY id DESC LIMIT 1", &[slug])?.pop();
             let status = if let Some(x) = old {
                 guard(x["published_revision"].is_null() && x["deleted_at"].is_null() && x["publish_at"].is_null(), 409, "published", "仅允许更新未定时的草稿")?;

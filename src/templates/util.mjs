@@ -51,7 +51,7 @@ ${themeToggle()}
 
 export function footer(cfg, ctx, extra = '') {
   const year = new Date().getFullYear();
-  return `<footer class="site-foot"><span>© ${year} ${esc(cfg.name)}</span><nav aria-label="页脚"><a href="${ctx.href('/blog/')}">博客</a><a href="${ctx.href('/rss.xml')}">RSS</a>${cfg.links
+  return `<footer class="site-foot"><span>© <span data-current-year>${year}</span> ${esc(cfg.name)}</span><nav aria-label="页脚"><a href="${ctx.href('/blog/')}">博客</a><a href="${ctx.href('/rss.xml')}">RSS</a>${cfg.links
     .map((l) => `<a href="${esc(l.href)}" target="_blank" rel="noopener">${esc(l.label)}</a>`)
     .join('')}${extra}</nav></footer>`;
 }

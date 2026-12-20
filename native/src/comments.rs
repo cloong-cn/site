@@ -44,7 +44,7 @@ pub fn handle(app: &App, r: &mut Request, path: &str, q: &Map) -> Result<Reply> 
     let method = r.method().as_str().to_owned();
     let get = matches!(method.as_str(), "GET" | "HEAD");
     if path == "/api/comments/health" && get {
-        app.db.lock().unwrap().one("SELECT 1 AS ok", &[])?;
+        app.db.checked_lock()?.one("SELECT 1 AS ok", &[])?;
         return ok(json!({"ok":true}));
     }
     if path == "/internal/flush" && method == "POST" {
@@ -86,7 +86,7 @@ pub fn handle(app: &App, r: &mut Request, path: &str, q: &Map) -> Result<Reply> 
         };
         let kind = if method == "POST" { "login" } else { "visit" };
         if app.rate(format!("trap:{addr}"), 30, 60000).is_ok() {
-            app.db.lock().unwrap().q("INSERT INTO trap_hit(ip,kind,method,path,user_agent,username) VALUES ($1,$2,$3,$4,$5,NULLIF($6,''))", &[&addr, kind, &method, &orig, &agent, &username])?;
+            app.db.checked_lock()?.q("INSERT INTO trap_hit(ip,kind,method,path,user_agent,username) VALUES ($1,$2,$3,$4,$5,NULLIF($6,''))", &[&addr, kind, &method, &orig, &agent, &username])?;
             if kind == "login" && app.rate(format!("trap-notify:{addr}"), 1, 21600000).is_ok() {
                 notify(app, "后台访问提醒", &orig, app.cfg.origin());
             }
@@ -103,7 +103,7 @@ pub fn handle(app: &App, r: &mut Request, path: &str, q: &Map) -> Result<Reply> 
     if get {
         let slug = q.get("post").map_or("", String::as_str);
         post(app, slug)?;
-        let rows = app.db.lock().unwrap().q("SELECT id,parent_id AS parent,author_name AS name,website AS url,content,is_owner AS owner,@ms(created_at) AS at FROM comment WHERE post=$1 AND status='approved' ORDER BY created_at,id LIMIT 2000", &[slug])?;
+        let rows = app.db.checked_lock()?.q("SELECT id,parent_id AS parent,author_name AS name,website AS url,content,is_owner AS owner,@ms(created_at) AS at FROM comment WHERE post=$1 AND status='approved' ORDER BY created_at,id LIMIT 2000", &[slug])?;
         let data = json!({"post":slug,"count":rows.len(),"comments":rows})
             .to_string()
             .into_bytes();
@@ -190,7 +190,7 @@ pub fn handle(app: &App, r: &mut Request, path: &str, q: &Map) -> Result<Reply> 
             "网址格式不对",
         )?;
     }
-    let id = app.db.lock().unwrap().tx(|db| {
+    let id = app.db.checked_lock()?.tx(|db| {
         let mut parent = number(&v, "parent");
         if parent > 0 {
             let rows = db.q("SELECT parent_id FROM comment WHERE id=$1::bigint AND post=$2 AND status='approved'", &[&parent.to_string(), slug])?;

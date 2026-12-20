@@ -91,6 +91,12 @@ yourname.dev {
 		}
 	}
 
+	# 仅供别名匹配使用，禁止直接下载标记及其预压缩文件。
+	@alias_marker path_regexp alias_marker ^/blog/[^/]+/redirect\.txt(\.(gz|br))?$
+	handle @alias_marker {
+		respond 404
+	}
+
 	# 仅旧文章地址交给后台返回 301，正常文章仍然直接读取静态文件。
 	@article_alias {
 		path_regexp article_alias ^/blog/[^/]+/?$

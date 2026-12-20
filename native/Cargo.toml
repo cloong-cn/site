@@ -38,3 +38,4 @@ webp={version="0.3",default-features=false}
 tempfile="3"
 latex2mathml="0.2"
 syntect={version="5.2",default-features=false,features=["default-syntaxes","regex-fancy","html"]}
+signal-hook="0.3"

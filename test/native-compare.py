@@ -37,7 +37,8 @@ class Page(HTMLParser):
         if self.pending == "title":
             self.values["title"] = data
         if self.pending == "script":
-            self.types.append(json.loads(data)["@type"])
+            doc = json.loads(data)
+            self.types.extend(item["@type"] for item in doc.get("@graph", [doc]))
 
     def handle_endtag(self, tag):
         if tag == self.pending:
@@ -64,7 +65,7 @@ def recent_posts(out):
     dates = {}
     for href, body in rows:
         match = re.search(
-            r'<span class="row-meta"><span class="row-tag">[^<]*</span>'
+            r'<span class="row-meta">(?:<span class="row-tag">[^<]+</span>)?'
             r'<span>[1-9]\d* 分钟</span><time datetime="(\d{4}-\d{2}-\d{2})">[^<]+</time>'
             r'</span>\s*<svg\b', body)
         assert match, (out, href, body)

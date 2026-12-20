@@ -1,3 +1,13 @@
+/* Keep cached pages current even when there has been no new publication this year. */
+(function () {
+  var year = String(new Date().getFullYear());
+  document.querySelectorAll('[data-current-year]').forEach(function (el) { el.textContent = year; });
+  document.querySelectorAll('.row-meta time[datetime]').forEach(function (el) {
+    var date = el.dateTime;
+    el.textContent = date.slice(0, 4) === year ? date.slice(5) : date;
+  });
+})();
+
 /* Position the navigation highlight under the current page. */
 (function () {
   'use strict';

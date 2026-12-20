@@ -17,7 +17,7 @@ export const FAMILY = 'Noto Sans SC Web';
 const CJK = /[⺀-鿿豈-﫿︰-﹏＀-￯]/gu;
 const RANGE = 'U+2E80-9FFF,U+F900-FAFF,U+FE30-FE4F,U+FF00-FFEF';
 /* text set in a heavy weight: headings, bold, and the template's *-title / *-name elements */
-const HEAVY = /<(h[1-6]|strong|b|th)\b[^>]*>([\s\S]*?)<\/\1>|<[a-z0-9]+\b[^>]*\bclass="[^"]*(?:title|name)\b[^"]*"[^>]*>([^<]*)/gi;
+const HEAVY = /<(h[1-6]|strong|b|th)\b[^>]*>([\s\S]*?)<\/\1>|<[a-z0-9]+\b[^>]*\bclass="[^"]*(?:title|name|\bbtn|\bchip|\btext-link)\b[^"]*"[^>]*>([^<]*)/gi;
 /* a character goes into the shared file when it appears on this share of the pages (and on at least two) */
 const SHARE = 0.3;
 
@@ -170,8 +170,8 @@ export async function createFonts({ root, out, log }) {
       /* the semibold faces cover exactly the characters this page sets in bold: any other character asked for in bold
          falls back to the regular face, made bolder by the browser */
       const inShared = both(heavy, shared.heavy), inOwn = minus(heavy, shared.heavy);
-      if (inShared.size) css += face(600, asset(await cut(shared.heavy, 600)), codepoints(inShared));
-      if (inOwn.size) css += face(600, asset(await cut(inOwn, 600)), codepoints(inOwn));
+      if (inShared.size) css += face('500 600', asset(await cut(shared.heavy, 600)), codepoints(inShared));
+      if (inOwn.size) css += face('500 600', asset(await cut(inOwn, 600)), codepoints(inOwn));
       return `<style>${css}</style>`;
     },
   };

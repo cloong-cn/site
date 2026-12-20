@@ -18,9 +18,20 @@ pub struct State {
     sources: Mutex<()>,
     // Limit the number of concurrent full-size image decodes and ZIP buffers.
     media: Mutex<()>,
+    worker_lock: std::sync::OnceLock<fs::File>,
     journal: std::sync::OnceLock<PathBuf>,
     queue: Mutex<VecDeque<V>>,
 }
+impl State {
+    pub fn is_poisoned(&self) -> bool {
+        self.queue.is_poisoned()
+            || self.sessions.is_poisoned()
+            || self.last.is_poisoned()
+            || self.media.is_poisoned()
+            || self.sources.is_poisoned()
+    }
+}
+
 fn token() -> String {
     URL_SAFE_NO_PAD.encode(rand::random::<[u8; 32]>())
 }
@@ -141,7 +152,7 @@ fn login(a: &App, s: &State, r: &mut Request) -> Result<Reply> {
     let pass = derive(text(&v, "password"), &salt, rounds);
     let key = secret(&a.cfg)?;
     let t = now() / 30000;
-    let mut last = s.last.lock().unwrap();
+    let mut last = s.last.checked_lock()?;
     let step = (t - 1..=t + 1).find(|i| {
         *i > *last && bool::from(totp(&key, *i).as_bytes().ct_eq(text(&v, "code").as_bytes()))
     });
@@ -153,7 +164,7 @@ fn login(a: &App, s: &State, r: &mut Request) -> Result<Reply> {
     )?;
     *last = step.unwrap();
     let tok = token();
-    let mut sessions = s.sessions.lock().unwrap();
+    let mut sessions = s.sessions.checked_lock()?;
     sessions.retain(|_, end| *end > now());
     sessions.insert(hash(tok.as_bytes()), now() + 43200000);
     Ok(reply(
@@ -216,8 +227,7 @@ pub fn handle(a: &App, s: &State, r: &mut Request, path: &str, q: &Map) -> Resul
     );
     guard(
         s.sessions
-            .lock()
-            .unwrap()
+            .checked_lock()?
             .get(&tok)
             .is_some_and(|e| *e > now()),
         401,
@@ -238,10 +248,10 @@ pub fn handle(a: &App, s: &State, r: &mut Request, path: &str, q: &Map) -> Resul
                 "media" | "backups" | "backups/download" | "deploys" | "export"
             )
         {
-            let _media = s.media.lock().unwrap();
+            let _media = s.media.checked_lock()?;
             return files::get(a, route, q);
         }
-        let db = &mut *a.db.lock().unwrap();
+        let db = &mut *a.db.checked_lock()?;
         let id = q.get("id").map_or("0", String::as_str);
         return match route {
             "me" => ok(json!({"name":owner,"site":cfg.origin(),"ip":ip(r),"ready":render::assets(cfg).join("_admin/index.html").is_file()})),
@@ -268,11 +278,11 @@ pub fn handle(a: &App, s: &State, r: &mut Request, path: &str, q: &Map) -> Resul
         };
     }
     if route == "logout" {
-        s.sessions.lock().unwrap().remove(&tok);
+        s.sessions.checked_lock()?.remove(&tok);
         return Ok(reply(200, json!({"ok":true})).with_header(cookie(cfg, "", 0)));
     }
     if matches!(route, "upload" | "import") {
-        let _media = s.media.lock().unwrap();
+        let _media = s.media.checked_lock()?;
         return files::upload(a, r, route, q);
     }
     let v = if matches!(route, "publish-all" | "security/clear") {
@@ -294,7 +304,7 @@ pub fn handle(a: &App, s: &State, r: &mut Request, path: &str, q: &Map) -> Resul
         return ingest::sources(a, s, route, &v);
     }
     if route == "media/delete" {
-        let _media = s.media.lock().unwrap();
+        let _media = s.media.checked_lock()?;
         return files::delete(a, text(&v, "path"));
     }
     if route == "albums/save" {
@@ -312,7 +322,7 @@ pub fn handle(a: &App, s: &State, r: &mut Request, path: &str, q: &Map) -> Resul
         }
     }
     let id = number(&v, "id").to_string();
-    let mut db = a.db.lock().unwrap();
+    let mut db = a.db.checked_lock()?;
     match route {
         "posts/save" => return ok(db.tx(|d| posts::save(d, &v, "save"))?),
         "posts/schedule" => {
