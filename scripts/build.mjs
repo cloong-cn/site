@@ -5,19 +5,20 @@
 // On the server the articles come from the database: the admin service writes them into a folder and builds with
 //   CONTENT_DIR=<that folder> (blog/*.md, site.json, albums.json)  MEDIA_DIR=/srv/blog/media (uploaded pictures, /media/…)
 import { readFile, writeFile, mkdir, rm, readdir, copyFile } from 'node:fs/promises';
-import { existsSync } from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createHash } from 'node:crypto';
 import zlib from 'node:zlib';
+import { incremental } from './incremental.mjs';
 import { weeklyMarkdown } from '../src/scripts/weekly.mjs';
 import { marked } from 'marked';
 import katex from 'katex';
 import { layout } from '../src/templates/layout.mjs';
 import { ymd } from '../src/templates/util.mjs';
 import { homePage, workPage, aboutPage } from '../src/templates/home.mjs';
-import { blogHomePage, weeklyPage, WEEKLY, isWeekly, archivePage, postPage, notFoundPage, adminPage, trapPage, redirectPage, commentsOn } from '../src/templates/blog.mjs';
+import { blogHomePage, groupWeeks, pageUrl, archiveSize, weeklyPage, WEEKLY, isWeekly, archivePage, postPage, notFoundPage, adminPage, trapPage, redirectPage, commentsOn } from '../src/templates/blog.mjs';
 import { galleryPage, albumPage } from '../src/templates/gallery.mjs';
 import { createMedia, ASSETS, ROOT } from './media.mjs';
 import { loadAlbums, preview } from './gallery.mjs';
@@ -48,6 +49,15 @@ if (args.has('--static')) {
   cfg.comments = { enabled: false };
 }
 cfg.url = String(cfg.url || '').replace(/\/+$/, '');
+if (cfg.url) {
+  const origin = new URL(cfg.url);
+  if (!['http:', 'https:'].includes(origin.protocol) || origin.username || origin.password ||
+      origin.pathname !== '/' || origin.search || origin.hash)
+    throw new Error('BLOG_ORIGIN 应为完整的站点根地址，例如 https://example.org');
+  cfg.url = origin.origin;
+  if (!DEV && !PREVIEW && origin.protocol !== 'https:' && origin.hostname !== 'localhost')
+    console.warn('正式域名建议使用 HTTPS');
+}
 
 /* ---------------------------------------------------------------- content */
 
@@ -357,7 +367,7 @@ async function loadPosts() {
 ` : codeBlock(t.text, t.lang)) }, extensions: [highlight, wikilink, footnoteDef, footnoteRef, mathBlock, mathInline] }); /* code coloured like Xcode, see highlight.mjs */
   const posts = [];
   for (const file of (await readdir(dir)).filter((f) => f.endsWith('.md')).sort()) {
-    const { data, body: source } = frontmatter(await readFile(path.join(dir, file), 'utf8'));
+    const { data, body: source } = frontmatter(readFileSync(path.join(dir, file), 'utf8'));
     const body = data.series === 'AI 周报' ? weeklyMarkdown(source) : source;
     if (data.draft === true && !DEV) continue;
     const slug = file.replace(/\.md$/, '').trim().replace(/\s+/g, '-');
@@ -367,9 +377,17 @@ async function loadPosts() {
     const updated = parseDate(data.updated);
     if (data.updated && !updated) console.warn(`  ! ${file}: invalid "updated" (use YYYY-MM-DD)`);
     const info = {};
+    const compile = () => {
+      const notes = linkNotes.length, warnings = scrubbedFiles.length;
+      const html = enhance(scrubbed(article(body, file), file));
+      return { html, math: math.used, notes: linkNotes.splice(notes), scrubbed: scrubbedFiles.splice(warnings).length > 0 };
+    };
+    const parsed = cache ? cache.article(file, body, compile) : compile();
+    linkNotes.push(...parsed.notes);
+    if (parsed.scrubbed) scrubbedFiles.push(file);
     if (!date) console.warn(`  ! ${file}: missing or invalid "date" (use YYYY-MM-DD)`);
     posts.push({
-      slug,
+      file, slug,
       title: data.title || slug,
       date: date || new Date(0),
       /* updated: a later day the article was changed; shown beside the date, and for search engines */
@@ -379,8 +397,8 @@ async function loadPosts() {
       description: data.description || (firstPara.length > 120 ? firstPara.slice(0, 118) + '…' : firstPara),
       minutes: readingMinutes(text),
       words: wordCount(text).total,
-      html: embedAlbums(await media.rewrite(enhance(scrubbed(article(body, file), file)), info), slug),
-      math: math.used, /* this article has a formula: its page loads KaTeX's stylesheet */
+      html: embedAlbums(await media.rewrite(parsed.html, info), slug),
+      math: parsed.math, /* this article has a formula: its page loads KaTeX's stylesheet */
       draft: data.draft === true,
       pinned: data.pinned === true, /* shown in the big card on the blog's front page */
       comments: data.comments !== false,
@@ -501,17 +519,42 @@ function linkPosts(posts) {
 function relate(posts) {
   const series = new Map();
   for (const p of [...posts].reverse()) if (p.series) (series.get(p.series) || series.set(p.series, []).get(p.series)).push(p);
+  // Inverted lists preserve publication order, including ties on the same date.
+  const byTag = new Map();
+  posts.forEach((post, index) => {
+    for (const tag of post.tags) {
+      if (!byTag.has(tag)) byTag.set(tag, []);
+      byTag.get(tag).push(index);
+    }
+  });
+  const rankings = new Map();
   for (const p of posts) {
     p.seriesPosts = p.series ? series.get(p.series) : null;
     if (p.seriesPosts && p.seriesPosts.length < 2) p.seriesPosts = null;
-    const tags = new Set(p.tags);
-    p.related = posts
-      .filter((q) => q !== p && !(p.series && q.series === p.series))
-      .map((q) => ({ q, n: q.tags.filter((t) => tags.has(t)).length }))
-      .filter((x) => x.n > 0)
-      .sort((a, b) => b.n - a.n || b.q.date - a.q.date)
-      .slice(0, 3)
-      .map((x) => x.q);
+    // Posts with the same tags and series share one top-four ranking.
+    const tags = [...new Set(p.tags)].sort();
+    const key = JSON.stringify([p.series, tags]);
+    if (rankings.has(key)) {
+      p.related = rankings.get(key).filter(q => q !== p).slice(0, 3);
+      continue;
+    }
+    const scores = new Map();
+    for (const tag of tags) {
+      for (const i of byTag.get(tag)) {
+        if (!(p.series && p.series === posts[i].series))
+          scores.set(i, (scores.get(i) || 0) + 1);
+      }
+    }
+    const best = [];
+    for (const [i, score] of scores) {
+      const at = best.findIndex(j => scores.get(j) < score || (scores.get(j) === score && j > i));
+      if (at >= 0) best.splice(at, 0, i);
+      else if (best.length < 4) best.push(i);
+      if (best.length > 4) best.pop();
+    }
+    const ranking = best.map(i => posts[i]);
+    rankings.set(key, ranking);
+    p.related = ranking.filter(q => q !== p).slice(0, 3);
   }
 }
 
@@ -653,16 +696,27 @@ function context(pagePath) {
 }
 
 /* a page as HTML, in memory: the Chinese font is cut only after all of them are known (fonts.mjs) */
+const bundles = new Map();
+function words(scripts = []) {
+  const key = scripts.join('|');
+  if (!bundles.has(key)) bundles.set(key, scripts.map(s => scriptText[s] || '').join(''));
+  return bundles.get(key);
+}
 function renderPage(page) {
   const ctx = context(page.path);
-  const built = page.render(ctx);
-  /* article images and videos point at assets/ and the site root through placeholders, resolved per page */
-  const html = layout(cfg, ctx, built).replaceAll(ASSETS, ctx.asset('')).replaceAll(ROOT, ctx.root)
-    .replace(/\uE000H([^\uE000]*)\uE000/g, (m, p) => ctx.href(p));
-  const words = (scripts = []) => scripts.map((s) => scriptText[s] || '').join('');
-  return { path: page.path, ctx, html, extra: words(built.scripts), deferred: words(built.lazy), fonts: !built.csp };
+  function render() {
+    const built = page.render(ctx);
+    const html = layout(cfg, ctx, built).replaceAll(ASSETS, ctx.asset('')).replaceAll(ROOT, ctx.root)
+      .replace(/\uE000H([^\uE000]*)\uE000/g, (m, p) => ctx.href(p));
+    return { html, scripts: built.scripts, lazy: built.lazy, fonts: !built.csp };
+  }
+  const built = cache && page.post && !DEMO
+    ? cache.page(globalKey, page.post, posts[page.index + 1], posts[page.index - 1], render)
+    : render();
+  return { path: page.path, ctx, cached: built, html: built.html, extra: words(built.scripts), deferred: words(built.lazy), fonts: built.fonts };
 }
 
+const linkedPages = new Set();
 async function writePage(r) {
   let html = r.html;
   /* the Chinese font; the admin and decoy pages allow no inline style */
@@ -671,7 +725,12 @@ async function writePage(r) {
     if (faces) html = html.replace('</head>', () => `${faces}\n</head>`);
   }
   const out = r.path.endsWith('/') ? path.join(OUT, r.path, 'index.html') : path.join(OUT, r.path);
-  await put(out, html);
+  mkdirSync(path.dirname(out), { recursive: true });
+  if (cache && r.cached.key && !duplicates.has(out) && !existsSync(out) && cache.reuse(out, Buffer.from(html), true)) {
+    linkedPages.add(out);
+    return;
+  }
+  writeFileSync(out, html);
 }
 
 const xml = (s) => String(s).replace(/[<>&'"]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', "'": '&apos;', '"': '&quot;' }[c]));
@@ -686,7 +745,7 @@ function rss(posts) {
 <description>${xml(cfg.description)}</description>
 <language>${xml(cfg.lang)}</language>
 <atom:link href="${cfg.url}/rss.xml" rel="self" type="application/rss+xml"/>
-<lastBuildDate>${new Date().toUTCString()}</lastBuildDate>
+<lastBuildDate>${new Date(process.env.SOURCE_DATE_EPOCH ? Number(process.env.SOURCE_DATE_EPOCH) * 1000 : Date.now()).toUTCString()}</lastBuildDate>
 ${items}
 </channel>
 </rss>
@@ -694,9 +753,14 @@ ${items}
 }
 
 function sitemap(posts) {
-  const latest = posts[0] ? ymd(posts[0].date) : '';
+  const latest = posts.reduce((day, p) => {
+    const date = ymd(p.updated || p.date);
+    return date > day ? date : day;
+  }, '');
   const shown = albums.filter((a) => !a.draft);
   const urls = [['/', latest], ['/about/', ''], ...(cfg.work?.projects?.length ? [['/work/', '']] : []), ['/blog/', latest], ['/blog/archive/', latest], ...(posts.some(isWeekly) ? [[WEEKLY, latest]] : []), ...posts.map((p) => [`/blog/${encodeURI(p.slug)}/`, ymd(p.updated || p.date)]), ...(shown.length ? [['/gallery/', '']] : []), ...shown.map((a) => [`/gallery/${encodeURI(a.slug)}/`, ''])];
+  for (let i = 2; i <= archiveCount; i++) urls.push([pageUrl('/blog/archive/', i), '']);
+  for (let i = 2; i <= weeklyCount; i++) urls.push([pageUrl(WEEKLY, i), '']);
   return `<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
 ${urls.map(([u, d]) => `<url><loc>${cfg.url}${u}</loc>${d ? `<lastmod>${d}</lastmod>` : ''}</url>`).join('\n')}
@@ -769,10 +833,12 @@ async function precompress(dir) {
   for (const f of await readdir(dir, { recursive: true, withFileTypes: true })) {
     if (!f.isFile() || !/\.(html|css|js|xml|txt|svg|json)$/.test(f.name)) continue;
     const file = path.join(f.parentPath || f.path, f.name);
-    const buf = await readFile(file);
+    if (linkedPages.has(file)) { count++; continue; }
+    const buf = readFileSync(file);
     if (buf.length < 600) continue;
-    await writeFile(file + '.gz', zlib.gzipSync(buf, { level: 9 }));
-    await writeFile(file + '.br', zlib.brotliCompressSync(buf, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: publishing ? 5 : 11, [zlib.constants.BROTLI_PARAM_SIZE_HINT]: buf.length } }));
+    if (cache && cache.reuse(file, buf)) { count++; continue; }
+    writeFileSync(file + '.gz', zlib.gzipSync(buf, { level: 9 }));
+    writeFileSync(file + '.br', zlib.brotliCompressSync(buf, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: publishing ? 5 : 11, [zlib.constants.BROTLI_PARAM_SIZE_HINT]: buf.length } }));
     count++;
   }
   return count;
@@ -781,6 +847,16 @@ async function precompress(dir) {
 /* ------------------------------------------------------------------- main */
 
 const t0 = Date.now();
+const cache = publishing && !DEV && !PREVIEW && !process.env.SITE_FULL_BUILD ? await incremental({
+  root, out: OUT, previous: process.env.SITE_PREVIOUS,
+  dependencies: [
+    ...['build.mjs', 'highlight.mjs', 'incremental.mjs', 'fonts.mjs'].map(name => path.join(root, 'scripts', name)),
+    path.join(root, 'src/scripts/weekly.mjs'),
+    ...(await readdir(path.join(root, 'src/templates'))).filter(f => f.endsWith('.mjs')).sort()
+      .map(f => path.join(root, 'src/templates', f)),
+    ...['marked', 'katex', 'highlight.js'].map(name => path.join(pkgDir(name), 'package.json')),
+  ],
+}) : null;
 await rm(OUT, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); /* Windows: a file just served can stay locked for a moment */
 await mkdir(OUT, { recursive: true });
 
@@ -799,15 +875,28 @@ const notes = posts.filter(p => !isWeekly(p));
 for (const p of cfg.work?.projects || []) if (p.image && p.image.startsWith('/')) p.media = await media.image(p.image);
 await buildAssets();
 
+const globalKey = createHash('sha256').update(JSON.stringify([cfg, files, new Date().getFullYear(), process.env.TZ])).digest('hex');
+const weeks = groupWeeks(issues);
+const weeklyCount = Math.ceil(weeks.length / 12);
+const archiveCount = PREVIEW ? 1 : Math.max(1, Math.ceil(posts.length / archiveSize));
+const archiveIndex = archiveCount > 1 ? await emit('search.json', Buffer.from(JSON.stringify(
+  posts.map(p => [p.slug, p.title, ymd(p.date), p.tags, p.description])
+))) : '';
 const pages = [
   { path: '/', render: (ctx) => homePage(cfg, ctx) },
   { path: '/about/', render: (ctx) => aboutPage(cfg, ctx) },
   ...(cfg.work?.projects?.length ? [{ path: '/work/', render: (ctx) => workPage(cfg, ctx) }] : []),
   { path: '/blog/', render: (ctx) => blogHomePage(cfg, ctx, notes, tagIndex(notes), issues) },
-  ...(issues.length ? [{ path: WEEKLY, render: (ctx) => weeklyPage(cfg, ctx, issues) }] : []),
-  ...posts.map((p, i) => ({ path: `/blog/${p.slug}/`, render: (ctx) => postPage(cfg, ctx, p, posts[i + 1], posts[i - 1]) })),
+  ...Array.from({ length: weeklyCount }, (_, i) => ({
+    path: pageUrl(WEEKLY, i + 1),
+    render: ctx => weeklyPage(cfg, ctx, issues, weeks.slice(i * 12, i * 12 + 12), i + 1, weeklyCount),
+  })),
+  ...posts.map((p, i) => ({ post: p, index: i, path: `/blog/${p.slug}/`, render: (ctx) => postPage(cfg, ctx, p, posts[i + 1], posts[i - 1]) })),
   /* after the articles, so an article that happens to be called "archive" cannot take its place (checks() warns) */
-  { path: '/blog/archive/', render: (ctx) => archivePage(cfg, ctx, posts, tags) },
+  ...Array.from({ length: archiveCount }, (_, i) => ({
+    path: pageUrl('/blog/archive/', i + 1),
+    render: ctx => archivePage(cfg, ctx, posts, tags, i + 1, archiveCount, archiveIndex),
+  })),
   ...(albums.length ? [{ path: '/gallery/', render: (ctx) => galleryPage(cfg, ctx, albums) }] : []),
   ...albums.map((a) => ({ path: `/gallery/${a.slug}/`, render: (ctx) => albumPage(cfg, ctx, a) })),
   { path: '/404.html', render: (ctx) => notFoundPage(cfg, ctx) },
@@ -821,8 +910,17 @@ for (const p of posts) {
   for (const a of p.aliases) {
     if (!a || taken.has(a) || !/^[\p{L}\p{N}][\p{L}\p{N}_.-]*$/u.test(a)) continue;
     taken.add(a);
+    if (publishing && /^[\p{L}\p{N}][\p{L}\p{N}_.-]{0,119}$/u.test(p.slug) && !p.slug.includes('..'))
+      await put(path.join(OUT, 'blog', a, 'redirect.txt'), p.slug);
     pages.push({ path: `/blog/${a}/`, render: (ctx) => redirectPage(cfg, ctx, `/blog/${p.slug}/`, p.title) });
   }
+}
+// A repeated path (e.g. a legacy article named archive) must never write through a hard link.
+const duplicates = new Set(), destinations = new Set();
+for (const page of pages) {
+  const file = path.join(OUT, page.path, page.path.endsWith('/') ? 'index.html' : '');
+  if (destinations.has(file)) duplicates.add(file);
+  destinations.add(file);
 }
 const rendered = pages.map(renderPage);
 if (publishing) console.log('生成页面和字体');
@@ -837,4 +935,5 @@ await put(path.join(OUT, 'robots.txt'), `User-agent: *\nAllow: /\nDisallow: /adm
 await checks(posts);
 if (publishing) console.log('压缩站点文件');
 const compressed = DEV || PREVIEW ? 0 : await precompress(OUT);
+if (cache) await cache.save().catch(e => console.warn('文章缓存未写入', e.message));
 console.log(`built ${pages.length} pages, ${posts.length} posts${DEV ? ' (drafts included)' : ''}${compressed ? `, ${compressed} files precompressed` : ''} in ${Date.now() - t0} ms → ${path.relative(root, OUT) || '.'}/`);

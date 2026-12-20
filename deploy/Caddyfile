@@ -91,6 +91,16 @@ yourname.dev {
 		}
 	}
 
+	# 仅旧文章地址交给后台返回 301，正常文章仍然直接读取静态文件。
+	@article_alias {
+		path_regexp article_alias ^/blog/[^/]+/?$
+		file {path}/redirect.txt
+		method GET HEAD
+	}
+	handle @article_alias {
+		reverse_proxy 127.0.0.1:8788
+	}
+
 	# 构建时已经生成了 .br / .gz，直接发送压缩好的文件
 	file_server {
 		precompressed br gzip

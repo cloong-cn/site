@@ -325,13 +325,19 @@ final class Store {
    * version. When the address changed, the comments go along.
    */
   void markPublished(Current built) {
+    markPublished(List.of(built));
+  }
+
+  void markPublished(List<Current> articles) {
     db.tx(c -> {
-      current(c, built.id(), true); /* waits for, then holds, the article's row */
-      long rev = revision(c, built.id(), built.post(), "publish");
-      c.query("UPDATE post SET published_revision = $2, aliases = $3, first_published_at = coalesce(first_published_at, " + db.now() + "), publish_at = NULL WHERE id = $1",
-          built.id(), rev, Json.write(aliasesAfter(built)));
-      if (built.liveSlug() != null && !built.liveSlug().equals(built.post().slug())) {
-        c.query("UPDATE comment SET post = $2 WHERE post = $1", built.liveSlug(), built.post().slug());
+      for (Current built : articles) {
+        current(c, built.id(), true); /* waits for, then holds, the article's row */
+        long rev = revision(c, built.id(), built.post(), "publish");
+        c.query("UPDATE post SET published_revision = $2, aliases = $3, first_published_at = coalesce(first_published_at, " + db.now() + "), publish_at = NULL WHERE id = $1",
+            built.id(), rev, Json.write(aliasesAfter(built)));
+        if (built.liveSlug() != null && !built.liveSlug().equals(built.post().slug())) {
+          c.query("UPDATE comment SET post = $2 WHERE post = $1", built.liveSlug(), built.post().slug());
+        }
       }
       return null;
     });

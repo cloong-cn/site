@@ -150,12 +150,13 @@ public final class Main {
 
   private static void serveAdmin(AdminConfig cfg) throws Exception {
     Db.Pool pool = pool(cfg.db, cfg.dbPool);
-    Site site = new Site(cfg.base);
+    Site site = new Site(cfg.base, cfg.siteUrl);
     Store store = new Store(pool);
     Jobs jobs = new Jobs();
     HttpServer server = listen(cfg.listenHost, cfg.listenPort);
     Admin admin = new Admin(cfg, pool, store, site, jobs);
     server.createContext(cfg.path + "/api/", admin);
+    server.createContext("/blog/", site::redirect);
     ThreadPoolExecutor w = workers(16);
     server.setExecutor(w);
     server.start();

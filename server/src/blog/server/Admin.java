@@ -269,21 +269,42 @@ final class Admin implements HttpHandler {
    */
   private Jobs.Job startPublish(long id, int version, String label) {
     site.requireReady();
-    return jobs.submit(label, j -> {
-      Store.Current c = store.current(id);
-      if (c.deleted()) throw new Http.Fail(409, "trashed", "这篇文章在回收站里");
-      if (c.version() != version) throw new Http.Fail(409, "changed", "发布前文章又被改过了，再点一次发布");
-      String live = site.publish(j, label, dir -> writeContent(dir, id, c.post(), Store.aliasesAfter(c)));
-      store.markPublished(c);
+    return jobs.publish(id, version, label, this::publishBatch);
+  }
+
+  private void publishBatch(List<Jobs.Publication> batch) throws IOException {
+    Map<Long, Store.Current> selected = new LinkedHashMap<>();
+    List<Jobs.Job> active = new ArrayList<>();
+    for (Jobs.Publication request : batch) {
+      try {
+        Store.Current c = store.current(request.id());
+        if (c.deleted()) throw new Http.Fail(409, "trashed", "这篇文章在回收站里");
+        if (c.version() != request.version()) throw new Http.Fail(409, "changed", "发布前文章又被改过了，再点一次发布");
+        selected.put(c.id(), c);
+        active.add(request.job());
+      } catch (Http.Fail f) {
+        request.job().fail(f);
+      }
+    }
+    if (active.isEmpty()) return;
+    Jobs.Job leader = active.getFirst();
+    String label = active.size() == 1 ? leader.label : "合并发布 " + active.size() + " 篇文章";
+    for (Jobs.Job job : active) job.progress = leader;
+    if (active.size() > 1) leader.say(label);
+    String live = site.publish(leader, label, dir -> writeContent(dir, 0, selected));
+    store.markPublished(List.copyOf(selected.values()));
+    int index = 0;
+    for (Store.Current c : selected.values()) {
+      Jobs.Job j = active.get(index++);
       if (c.liveSlug() != null && !c.liveSlug().equals(c.post().slug())) {
         flush(c.liveSlug());
         flush(c.post().slug());
-        j.say("网址从 /blog/" + c.liveSlug() + "/ 改成了 /blog/" + c.post().slug() + "/：评论跟着过去了，旧地址会自动跳转");
+        leader.say("网址从 /blog/" + c.liveSlug() + "/ 改成了 /blog/" + c.post().slug() + "/：评论跟着过去了，旧地址会自动跳转");
       }
-      j.say("已上线");
       j.result.put("url", cfg.siteUrl + "/blog/" + c.post().slug() + "/");
       j.result.put("live", live);
-    });
+    }
+    leader.say("已上线");
   }
 
   /** 定时发布: {id, at} sets when the article goes up by itself (milliseconds since 1970); at 0 clears it. */
@@ -328,7 +349,7 @@ final class Admin implements HttpHandler {
     Store.Current cur = store.current(id);
     if (cur.publishedRevision() == null) throw new Http.Fail(409, "not_published", "这篇文章没有发布");
     Jobs.Job job = jobs.submit("撤下：" + cur.post().title(), j -> {
-      site.publish(j, "撤下：" + cur.post().title(), dir -> writeContent(dir, id, null, null));
+      site.publish(j, "撤下：" + cur.post().title(), dir -> writeContent(dir, id, Map.of()));
       store.markUnpublished(id);
       j.say("已从网站上撤下，文章还在，成了草稿");
     });
@@ -345,7 +366,7 @@ final class Admin implements HttpHandler {
       return;
     }
     Jobs.Job job = jobs.submit("删除：" + cur.post().title(), j -> {
-      site.publish(j, "删除：" + cur.post().title(), dir -> writeContent(dir, id, null, null));
+      site.publish(j, "删除：" + cur.post().title(), dir -> writeContent(dir, id, Map.of()));
       store.trash(id);
       j.say("已从网站上去掉，文章在回收站里（30 天内可以恢复）");
     });
@@ -355,25 +376,22 @@ final class Admin implements HttpHandler {
   private void publishAll(HttpExchange x) throws IOException {
     site.requireReady();
     Jobs.Job job = jobs.submit("重新发布全部", j -> {
-      j.result.put("live", site.publish(j, "重新发布全部", dir -> writeContent(dir, 0, null, null)));
+      j.result.put("live", site.publish(j, "重新发布全部", dir -> writeContent(dir, 0, Map.of())));
       j.say("已上线");
     });
     Http.send(x, 202, Map.of("job", job.id), "no-store");
   }
 
-  /**
-   * What the site will show, as files: every published article (as published), with one of them replaced by a new
-   * version (or left out, when replacement is null), and the home page.
-   */
-  private void writeContent(Path dir, long id, Posts.Post replacement, List<String> aliases) throws IOException {
+  /** Export the live revisions, omitting a withdrawal and overlaying only confirmed versions. */
+  private void writeContent(Path dir, long omit, Map<Long, Store.Current> selected) throws IOException {
     int n = 0;
     for (Store.Live l : store.published()) {
-      if (l.id() == id) continue;
+      if (l.id() == omit || selected.containsKey(l.id())) continue;
       write(dir, l.post(), l.aliases());
       n++;
     }
-    if (replacement != null) {
-      write(dir, replacement, aliases);
+    for (Store.Current c : selected.values()) {
+      write(dir, c.post(), Store.aliasesAfter(c));
       n++;
     }
     Map<String, Object> s = store.site();
@@ -471,7 +489,7 @@ final class Admin implements HttpHandler {
     long id = store.saveSite(data, number(in, "base"));
     site.requireReady();
     Jobs.Job job = jobs.submit("更新主页", j -> {
-      j.result.put("live", site.publish(j, "更新主页", dir -> writeContent(dir, 0, null, null)));
+      j.result.put("live", site.publish(j, "更新主页", dir -> writeContent(dir, 0, Map.of())));
       j.say("已上线");
     });
     Http.send(x, 202, Map.of("job", job.id, "base", id), "no-store");
@@ -512,7 +530,7 @@ final class Admin implements HttpHandler {
   private Jobs.Job rebuild(String label) {
     site.requireReady();
     return jobs.submit(label, j -> {
-      j.result.put("live", site.publish(j, label, dir -> writeContent(dir, 0, null, null)));
+      j.result.put("live", site.publish(j, label, dir -> writeContent(dir, 0, Map.of())));
       j.say("已上线");
     });
   }

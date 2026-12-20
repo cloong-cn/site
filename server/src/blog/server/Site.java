@@ -41,7 +41,12 @@ final class Site {
 
   final Path base, src, content, next, media, thumbs, builds, live, backups, tmp, lock;
 
-  Site(Path base) {
+  private final String origin;
+
+  Site(Path base) { this(base, ""); }
+
+  Site(Path base, String origin) {
+    this.origin = origin;
     this.base = base;
     src = base.resolve("src");
     content = base.resolve("content");
@@ -172,7 +177,7 @@ final class Site {
     job.step = 2;
     job.say("构建网站");
     String oneLine = label.replaceAll("[\\r\\n]+", " ");
-    int code = runLive(src, 15 * 60, List.of("flock", "-w", "900", lock.toString(), "bash", src.resolve("deploy/build-site.sh").toString(), oneLine, next.toString()), line -> {
+    int code = runLive(src, 15 * 60, List.of("flock", "-w", "900", lock.toString(), "bash", src.resolve("deploy/build-site.sh").toString(), oneLine, next.toString(), origin), line -> {
       job.step = switch (line) {
         case "生成页面和字体" -> 3;
         case "压缩站点文件" -> 4;
@@ -187,6 +192,33 @@ final class Site {
       throw new Http.Fail(500, "build", "构建没有成功，网站还是之前的样子。详细信息见记录");
     }
     return after;
+  }
+
+  /** Resolve aliases from the release being served, including after a rollback. */
+  void redirect(com.sun.net.httpserver.HttpExchange x) throws IOException {
+    try (x) {
+      String path = x.getRequestURI().getPath();
+      if (!path.startsWith("/blog/") || (!x.getRequestMethod().equals("GET") && !x.getRequestMethod().equals("HEAD"))) {
+        x.sendResponseHeaders(404, -1);
+        return;
+      }
+      String alias = path.substring(6).replaceFirst("/$", "");
+      if (Posts.slugOk(alias)) {
+        Path marker = live.resolve("blog").resolve(alias).resolve("redirect.txt");
+        if (Files.isRegularFile(marker)) {
+          String target = Files.readString(marker);
+          if (Posts.slugOk(target) && !target.equals(alias)) {
+            String location = java.net.URI.create("/blog/" + target + "/").toASCIIString();
+            String query = x.getRequestURI().getRawQuery();
+            x.getResponseHeaders().set("Location", location + (query == null ? "" : "?" + query));
+            x.getResponseHeaders().set("Cache-Control", "no-cache");
+            x.sendResponseHeaders(301, -1);
+            return;
+          }
+        }
+      }
+      x.sendResponseHeaders(404, -1);
+    }
   }
 
   /** Points live at an earlier build: immediate, and undone by the next publish. */

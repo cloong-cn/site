@@ -16,6 +16,8 @@ BUILDS="$BASE/builds"
 KEEP="${BLOG_KEEP_BUILDS:-5}"
 label="${1:-发布}"
 next="${2:-}"
+# The admin passes site.origin. Docker and manual releases may set BLOG_ORIGIN directly.
+export BLOG_ORIGIN="${BLOG_ORIGIN:-${3:-}}"
 
 content="$BASE/content"
 [ -n "$next" ] && content="$next"
@@ -28,7 +30,7 @@ stamp="$(date +%Y%m%d-%H%M%S)-$code"
 while [ -e "$BUILDS/$stamp" ]; do sleep 1; stamp="$(date +%Y%m%d-%H%M%S)-$code"; done
 
 cd "$SRC"
-if ! SITE_PUBLISH=1 CONTENT_DIR="$content" MEDIA_DIR="$BASE/media" OUT_DIR="$BUILDS/$stamp" node scripts/build.mjs; then
+if ! SITE_PREVIOUS="$BASE/live" SITE_PUBLISH=1 CONTENT_DIR="$content" MEDIA_DIR="$BASE/media" OUT_DIR="$BUILDS/$stamp" node scripts/build.mjs; then
   rm -rf "${BUILDS:?}/$stamp"
   echo "构建失败，网站还是之前的样子。" >&2
   exit 1

@@ -139,7 +139,7 @@ ${icon.search}<label class="sr-only" for="bh-q">搜索文章</label>
 </header>`;
 }
 
-export function weeklyPage(cfg, ctx, issues) {
+export function groupWeeks(issues) {
   const weeks = new Map();
   for (const issue of [...issues].sort((a, b) => b.date - a.date)) {
     const monday = new Date(issue.date);
@@ -150,15 +150,33 @@ export function weeklyPage(cfg, ctx, issues) {
     if (!weeks.has(range)) weeks.set(range, []);
     weeks.get(range).push(issue);
   }
+  return [...weeks];
+}
+
+export function pageUrl(base, number) {
+  return number === 1 ? base : base + 'page/' + number + '/';
+}
+
+function pager(ctx, base, number, total) {
+  if (total < 2) return '';
+  const link = (n, text) => `<a href="${ctx.href(pageUrl(base, n))}">${text}</a>`;
+  return `<nav class="blog-pager" aria-label="分页">
+${number > 1 ? link(number - 1, '上一页') : '<span></span>'}
+<span>第 ${number} / ${total} 页</span>
+${number < total ? link(number + 1, '下一页') : '<span></span>'}</nav>`;
+}
+
+export function weeklyPage(cfg, ctx, issues, weeks = groupWeeks(issues), number = 1, total = 1) {
   const description = '每周整理 AI 领域的新工具、研究与实践。';
   return {
-    path: WEEKLY, title: 'AI 周报', description, bodyClass: 'blog blog-home',
+    path: pageUrl(WEEKLY, number), title: number === 1 ? 'AI 周报' : 'AI 周报 · 第 ' + number + ' 页', description, bodyClass: 'blog blog-home',
     body: `${pageTop(cfg, ctx, 'blog')}
 <main id="main" class="page-main"><div class="container">
 ${blogHeader(ctx, WEEKLY, `共 ${issues.length} 期 · ${description}`, issues.length)}
-${[...weeks].map(([range, entries]) => `<section class="weekly-past"><h2>${range}</h2>
+${weeks.map(([range, entries]) => `<section class="weekly-past"><h2>${range}</h2>
 <ol>${entries.map(p => `<li><a href="${ctx.href(`${BLOG}${p.slug}/`)}">
 <time class="num">${ymd(p.date)}</time><h3>${issueName(p)}</h3>${icon.arrow}</a></li>`).join('')}</ol></section>`).join('')}
+${pager(ctx, WEEKLY, number, total)}
 <div class="archive-foot">${footer(cfg, ctx)}</div>
 </div></main>`,
     scripts: ['site-core.js', 'site-blog-search.js'],
@@ -203,8 +221,9 @@ ${weekDialog()}`,
 
 /* ------------------------------------------------------------------ the archive: every article, searchable */
 
-export function archivePage(cfg, ctx, posts, tags) {
-  const years = byYear(posts);
+export const archiveSize = 50;
+export function archivePage(cfg, ctx, posts, tags, number = 1, total = 1, index = '') {
+  const years = byYear(total > 1 ? posts.slice((number - 1) * archiveSize, number * archiveSize) : posts);
   const groups = years.map((g) => `<section class="year" id="y${g.year}" data-year>
 <div class="year-head"><h2 class="num">${g.year}</h2><span data-year-count>${g.posts.length} 篇</span></div>
 <ol>${g.posts.map((p) => {
@@ -214,12 +233,12 @@ export function archivePage(cfg, ctx, posts, tags) {
 </section>`).join('\n');
 
   return {
-    path: ARCHIVE,
-    title: '全部文章',
+    path: pageUrl(ARCHIVE, number),
+    title: number === 1 ? '全部文章' : '全部文章 · 第 ' + number + ' 页',
     description: `${cfg.name} 的全部文章`,
     bodyClass: 'blog',
     body: `${pageTop(cfg, ctx, 'blog')}
-<main id="main" class="page-main" data-archive>
+<main id="main" class="page-main" data-archive${index ? ` data-index="${ctx.asset(index)}" data-size="${archiveSize}"` : ''}>
 <div class="container"><header class="archive-head">
 <a class="back" href="${ctx.href(BLOG)}">${icon.back} 博客</a>
 <h1 class="archive-title">全部文章</h1>
@@ -236,7 +255,10 @@ ${tags.map((t) => `<button class="chip" type="button" data-tag="${esc(t.name)}" 
 </div>
 </div></div>
 <div class="container">
-${groups}
+<div data-list>${groups}
+${pager(ctx, ARCHIVE, number, total)}</div>
+<div data-matches hidden></div>
+<p data-search-status role="status" hidden></p>
 <p class="empty" data-empty hidden>没有找到相关文章，换个关键词试试。</p>
 <div class="archive-foot">${footer(cfg, ctx)}</div>
 </div>
@@ -313,6 +335,18 @@ export function postPage(cfg, ctx, post, older, newer) {
     data: {
       '@context': 'https://schema.org',
       '@type': 'BlogPosting',
+      isPartOf: {
+        '@type': 'WebPage',
+        url: `${cfg.url}/blog/${encodeURI(post.slug)}/`,
+        breadcrumb: {
+          '@type': 'BreadcrumbList',
+          itemListElement: [
+            { '@type': 'ListItem', position: 1, name: '首页', item: cfg.url + '/' },
+            { '@type': 'ListItem', position: 2, name: isWeekly(post) ? 'AI 周报' : '博客', item: cfg.url + (isWeekly(post) ? WEEKLY : BLOG) },
+            { '@type': 'ListItem', position: 3, name: post.title, item: `${cfg.url}/blog/${encodeURI(post.slug)}/` },
+          ],
+        },
+      },
       headline: post.title,
       description: post.description,
       datePublished: ymd(post.date),
@@ -367,11 +401,12 @@ function series(ctx, post) {
   const list = post.seriesPosts;
   if (!list) return '';
   const at = list.indexOf(post);
+  const compact = isWeekly(post) && list.length > 12;
   const near = (i) => list.length <= 6 || Math.abs(i - at) <= 2 || i === 0 || i === list.length - 1;
   return `<nav class="series" aria-label="系列：${esc(post.series)}">
 <p class="series-head"><span class="series-label">系列</span><span class="series-name">${esc(post.series)}</span><span class="series-pos num">第 ${at + 1} 篇，共 ${list.length} 篇</span></p>
-<ol class="series-list">${list.map((p, i) => `<li${near(i) ? '' : ' class="is-far"'}>${p === post ? `<span class="series-item is-current" aria-current="page"><span class="series-n num">${i + 1}</span>${esc(p.title)}</span>` : `<a class="series-item" href="${ctx.href(`${BLOG}${p.slug}/`)}"><span class="series-n num">${i + 1}</span>${esc(p.title)}</a>`}</li>`).join('')}</ol>
-${list.some((p, i) => !near(i)) ? `<button class="series-more" type="button" data-series-more>显示全部 ${list.length} 篇</button>` : ''}
+<ol class="series-list">${list.map((p, i) => compact && !near(i) ? '' : `<li${near(i) ? '' : ' class="is-far"'}>${p === post ? `<span class="series-item is-current" aria-current="page"><span class="series-n num">${i + 1}</span>${esc(p.title)}</span>` : `<a class="series-item" href="${ctx.href(`${BLOG}${p.slug}/`)}"><span class="series-n num">${i + 1}</span>${esc(p.title)}</a>`}</li>`).join('')}</ol>
+${compact ? `<a class="series-more" href="${ctx.href(WEEKLY)}">全部周报</a>` : list.some((p, i) => !near(i)) ? `<button class="series-more" type="button" data-series-more>显示全部 ${list.length} 篇</button>` : ''}
 </nav>`;
 }
 

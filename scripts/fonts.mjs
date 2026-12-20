@@ -26,6 +26,11 @@ function decode(s) {
     .replace(/&(amp|lt|gt|quot|apos|nbsp);/g, (m, n) => ({ amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' }[n]));
 }
 const cjk = (s) => new Set(decode(s).match(CJK) || []);
+const scriptChars = new Map();
+function scriptGlyphs(text) {
+  if (!scriptChars.has(text)) scriptChars.set(text, cjk(text || ''));
+  return scriptChars.get(text);
+}
 const codepoints = (set) => [...set].sort().map((c) => 'U+' + c.codePointAt(0).toString(16).toUpperCase()).join(',');
 const minus = (a, b) => new Set([...a].filter((c) => !b.has(c)));
 const both = (a, b) => new Set([...a].filter((c) => b.has(c)));
@@ -36,7 +41,8 @@ function charsOf(html, extra) {
     .replace(/<(script|style|title)\b[^>]*>[\s\S]*?<\/\1>/gi, ' ')
     .replace(/<!--[\s\S]*?-->/g, ' ');
   const placeholders = [...visible.matchAll(/\b(?:placeholder|aria-label|title|alt)="([^"]*)"/g)].map((m) => m[1]).join('');
-  const all = cjk(visible.replace(/<[^>]+>/g, ' ') + placeholders + (extra || ''));
+  const all = cjk(visible.replace(/<[^>]+>/g, ' ') + placeholders);
+  for (const ch of scriptGlyphs(extra)) all.add(ch);
   const heavy = new Set();
   for (const m of visible.matchAll(HEAVY)) for (const c of cjk((m[2] ?? m[3] ?? '').replace(/<[^>]+>/g, ''))) heavy.add(c);
   return { all, heavy };
@@ -72,9 +78,12 @@ export async function createFonts({ root, out, log }) {
   const cache = path.join(root, '.cache/fonts');
   let font = null;
 
+  const emitted = new Map();
   async function cut(chars, weight) {
+
     const text = [...chars].sort().join('');
     const key = createHash('sha256').update(`${weight}:${text}`).digest('hex').slice(0, 12);
+    if (emitted.has(key)) return emitted.get(key);
     const cached = path.join(cache, `${key}.woff2`);
     let buf;
     if (existsSync(cached)) buf = await readFile(cached);
@@ -87,6 +96,7 @@ export async function createFonts({ root, out, log }) {
     const rel = `fonts/sc-${weight}.${key}.woff2`;
     const file = path.join(out, 'assets', rel);
     if (!existsSync(file)) { await mkdir(path.dirname(file), { recursive: true }); await writeFile(file, buf); }
+    emitted.set(key, rel);
     return rel;
   }
 
@@ -98,7 +108,11 @@ export async function createFonts({ root, out, log }) {
     async plan(pages) {
       const count = { all: new Map(), heavy: new Map() };
       for (const p of pages) {
-        const c = charsOf(p.html, p.extra);
+        const saved = p.cached?.glyphs;
+        const c = p.glyphs = saved
+          ? { all: new Set(saved.all), heavy: new Set(saved.heavy) }
+          : charsOf(p.html, p.extra);
+        if (p.cached && !saved) p.cached.glyphs = { all: [...c.all].join(''), heavy: [...c.heavy].join('') };
         for (const kind of ['all', 'heavy']) for (const ch of c[kind]) count[kind].set(ch, (count[kind].get(ch) || 0) + 1);
       }
       const least = Math.max(2, Math.ceil(pages.length * SHARE));
@@ -106,8 +120,8 @@ export async function createFonts({ root, out, log }) {
       shared = { all: pick(count.all), heavy: pick(count.heavy) };
     },
     /* the @font-face rules for one page */
-    async faces({ html, extra, deferred }, asset) {
-      const { all, heavy } = charsOf(html, extra);
+    async faces({ html, extra, deferred, glyphs }, asset) {
+      const { all, heavy } = glyphs || charsOf(html, extra);
       if (!all.size) return '';
       let css = '';
       /* for a character covered by two faces the browser takes the one declared last: the page's own file only
@@ -115,7 +129,7 @@ export async function createFonts({ root, out, log }) {
       if (shared.all.size) css += face(400, asset(await cut(shared.all, 400)), RANGE);
       const own = minus(all, shared.all);
       if (own.size) css += face(400, asset(await cut(own, 400)), shared.all.size ? codepoints(own) : RANGE);
-      const optional = minus(minus(cjk(deferred), all), shared.all);
+      const optional = minus(minus(scriptGlyphs(deferred), all), shared.all);
       if (optional.size) css += face(400, asset(await cut(optional, 400)), codepoints(optional));
       /* the semibold faces cover exactly the characters this page sets in bold: any other character asked for in bold
          falls back to the regular face, made bolder by the browser */

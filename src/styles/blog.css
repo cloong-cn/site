@@ -1296,3 +1296,6 @@ a.cm-time:hover { color: var(--text-2); }
   .weekly-past time { grid-column: 1 / -1; }
   .weekly-past h3 { font-size: 17px; }
 }
+
+.blog-pager { display: flex; align-items: center; justify-content: space-between; margin: 36px 0; font-size: 15px; color: var(--text-3); }
+.blog-pager a, .blog-pager button { color: var(--link); padding: 10px 0; }

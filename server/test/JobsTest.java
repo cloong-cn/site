@@ -7,6 +7,31 @@ import java.util.concurrent.TimeUnit;
 
 public class JobsTest {
   public static void main(String[] args) throws Exception {
+    var batches = new Jobs();
+    var calls = new java.util.ArrayList<String>();
+    var gate = new CountDownLatch(1);
+    var done = new CountDownLatch(1);
+    try {
+      batches.submit("hold", job -> gate.await());
+      Jobs.PublishWork publish = group -> {
+        calls.add(group.stream().map(p -> Long.toString(p.id())).toList().toString());
+        for (var p : group) p.job().result.put("url", "/blog/" + p.id());
+      };
+      var one = batches.publish(1, 1, "one", publish);
+      var two = batches.publish(2, 1, "two", publish);
+      batches.publish(2, 2, "updated", publish);
+      batches.submit("withdraw", job -> calls.add("withdraw"));
+      batches.publish(3, 1, "three", publish);
+      batches.submit("end", job -> done.countDown());
+      gate.countDown();
+      assert done.await(5, TimeUnit.SECONDS);
+      assert calls.equals(List.of("[1, 2]", "[2]", "withdraw", "[3]")) : calls;
+      assert one.result.get("url").equals("/blog/1");
+      assert two.result.get("url").equals("/blog/2");
+    } finally {
+      gate.countDown();
+      batches.close();
+    }
     var jobs = new Jobs();
     var started = new CountDownLatch(1);
     var release = new CountDownLatch(1);
