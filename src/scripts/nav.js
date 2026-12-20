@@ -28,3 +28,22 @@
   if (document.fonts && document.fonts.ready) document.fonts.ready.then(function () { place(true); });
   window.addEventListener('resize', function () { place(true); });
 })();
+
+/* Fade only edges that have more content to reveal. */
+(function () {
+  document.querySelectorAll('.topics, [data-seg], .prose .table-wrap, .prose pre').forEach(function (el) {
+    function update() {
+      var remaining = el.scrollWidth - el.clientWidth - el.scrollLeft;
+      el.classList.toggle('more-left', el.scrollLeft > 1 && !el.matches('pre'));
+      el.classList.toggle('more-right', remaining > 1);
+    }
+    el.addEventListener('scroll', update, { passive: true });
+    if (window.ResizeObserver) {
+      var observer = new ResizeObserver(update);
+      observer.observe(el);
+      if (el.firstElementChild) observer.observe(el.firstElementChild);
+    }
+    if (document.fonts) document.fonts.ready.then(update);
+    update();
+  });
+})();

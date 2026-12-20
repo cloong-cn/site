@@ -17,8 +17,8 @@ body:not(.home) { padding-top: var(--topbar); }
 .filters { position: sticky; top: var(--topbar); z-index: 5; padding: 6px 0 14px; pointer-events: none; }
 .filters-row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
 .filters-row > * { pointer-events: auto; }
-.search-wrap { position: relative; flex: 1 1 280px; max-width: 420px; }
-.search { display: flex; align-items: center; gap: 10px; height: 44px; padding: 0 16px; border-radius: 22px; color: var(--text-3); transition: box-shadow .2s; }
+.search-wrap { position: relative; min-width: 0; flex: 1 1 280px; max-width: 420px; }
+.search { display: flex; min-width: 0; align-items: center; gap: 10px; height: 44px; padding: 0 16px; border-radius: 22px; color: var(--text-3); transition: box-shadow .2s; }
 .search:focus-within { box-shadow: var(--glass-rim), var(--glass-drop), 0 0 0 3px color-mix(in srgb, var(--link) 35%, transparent); }
 .search input { flex: 1; min-width: 0; height: 100%; border: 0; outline: 0; background: transparent; color: var(--text); font: inherit; font-size: 16px; }
 .search input::placeholder { color: var(--text-3); }
@@ -197,7 +197,7 @@ html:not(.js) .bh-highlights:not(:has(.now-note)) { grid-template-columns: 1fr; 
   .blog-sections { font-size: clamp(18px, 5.7vw, 25px); gap: 16px; }
   .bh-lead { font-size: 15px; }
   .js .bh-search-toggle {
-    display: grid; place-items: center; grid-area: icon; width: 40px; height: 40px; color: var(--text-2);
+    display: grid; place-items: center; grid-area: icon; width: 44px; height: 44px; color: var(--text-2);
     background: transparent; cursor: pointer; border: 0; border-radius: 50%;
   }
   .bh-search-toggle[aria-expanded="true"] { background: var(--surface); }
@@ -259,7 +259,7 @@ html:not(.js) .bh-highlights:not(:has(.now-note)) { grid-template-columns: 1fr; 
 .orbit-toc:not([data-ready]) { visibility: hidden; }
 @media screen {
   .js .orbit-toggle {
-    position: fixed; z-index: 16; top: 61%; right: env(safe-area-inset-right, 0px); transform: translateY(-50%);
+    position: fixed; z-index: 16; top: 61%; right: calc(12px + env(safe-area-inset-right, 0px)); transform: translateY(-50%);
     display: flex; justify-content: flex-end; width: 44px; padding: 0; border: 0; background: none;
     touch-action: none; cursor: ns-resize; user-select: none; -webkit-touch-callout: none;
   }
@@ -287,8 +287,16 @@ html:not(.js) .bh-highlights:not(:has(.now-note)) { grid-template-columns: 1fr; 
   .orbit-toggle:is(:hover, :focus-visible) .orbit-grip { opacity: 1; }
   .orbit-toggle.is-turning .orbit-grip { opacity: 0; transform: translateX(-18px); }
 }
-@media screen and (max-width: 599px) {
-  .js .post:has(.orbit-toggle) .article { padding-right: max(var(--gutter), 34px); }
+@media screen and (max-width: 640px) {
+  .js .orbit-toggle {
+    top: auto; bottom: calc(16px + env(safe-area-inset-bottom, 0px)); transform: none;
+    width: 48px; height: 48px; border-radius: 50%; border: 1px solid var(--line);
+    background: var(--bg); box-shadow: 0 3px 16px #0002;
+  }
+  .orbit-toggle .orbit-grip, .has-chapter .orbit-handle svg { display: none; }
+  .orbit-toggle .orbit-handle { width: 100%; height: 100%; }
+  .is-reading .orbit-handle > span { opacity: 1; }
+  .js .orbit-tip { display: none; }
 }
 .orbit-panel {
   position: fixed; inset: 0; width: min(388px, 100vw); max-width: none; max-height: calc(100dvh - 24px);
@@ -384,7 +392,7 @@ html:has(.orbit-panel[open]) { overflow: hidden; }
 .orbit-track li a[aria-current] { color: var(--rail-active); text-shadow: .35px 0 currentColor; }
 .orbit-sub a[aria-current]::after { border-color: currentColor; }
 .orbit-top { display: inline-flex; align-items: center; min-height: 40px; margin: 4px 0 0 50px; }
-.orbit-toc a:focus-visible, .orbit-top:hover, .orbit-toc.is-list a:hover { color: var(--rail-active); }
+.orbit-toc a:focus-visible, .orbit-top:hover, .orbit-toc.is-list a:hover { text-decoration: underline; }
 .orbit-toc:not(.is-list) .orbit-track a:hover::before { background: var(--rail-active); }
 .orbit-hint, .orbit-count { float: right; margin: 14px 8px 0 0; font-size: 12px; }
 .is-list .orbit-count { display: block; }
@@ -487,11 +495,11 @@ html:has(.orbit-panel[open]) { overflow: hidden; }
    Typography after Apple Newsroom: plain text, quiet grey markers, blue links, notes as soft tinted panels.
    Pictures and video sit in rounded frames; captions and controls float on frosted glass over them. */
 .prose { margin-top: 44px; padding-top: 40px; border-top: 1px solid var(--line); font-size: 17px; line-height: 1.85; color: var(--text); overflow-wrap: break-word; }
-.prose > * + * { margin-top: 1.2em; }
-.prose h2 { margin-top: 2.4em; font: 600 28px/1.3 var(--font-display); letter-spacing: -.015em; }
+.prose > * + * { margin-top: 1.1em; }
+.prose h2 { margin-top: 2em; font: 600 28px/1.3 var(--font-display); letter-spacing: -.015em; }
 .prose h3 { margin-top: 2em; font: 600 21px/1.4 var(--font-display); letter-spacing: -.01em; }
 .prose h4 { margin-top: 1.8em; font-size: 17px; font-weight: 600; }
-.prose h2 + *, .prose h3 + *, .prose h4 + * { margin-top: .7em; }
+.prose h2 + *, .prose h3 + *, .prose h4 + * { margin-top: .6em; }
 .prose strong { font-weight: 600; }
 .prose del { color: var(--text-3); }
 .prose mark { padding: 0 .15em; border-radius: 4px; background: color-mix(in srgb, #ffd60a 38%, transparent); color: inherit; }
@@ -582,10 +590,10 @@ html:has(.orbit-panel[open]) { overflow: hidden; }
    content-visibility: a block off screen is not laid out or painted until it comes near, which is what keeps a very
    long article light. Its height is calculated from its number of rows, so the page and the outline's jumps stay exact */
 .prose .codeblock {
-  margin: 1.8em 0; border-radius: var(--r-md); background: var(--surface); overflow: clip; scroll-margin-top: 88px;
-  content-visibility: auto; contain-intrinsic-size: auto calc(80px + var(--rows, 8) * 22.4px);
+  margin: 1.8em 0; border-radius: var(--r-md); background: var(--surface); overflow: clip; scroll-margin-top: 96px;
+  content-visibility: auto; contain-intrinsic-size: auto calc(84px + var(--rows, 8) * 22.4px);
 }
-.js .prose .codeblock.is-long:not(.is-open) { contain-intrinsic-size: auto calc(105px + var(--fold, 18) * 22.4px); }
+.js .prose .codeblock.is-long:not(.is-open) { contain-intrinsic-size: auto calc(109px + var(--fold, 18) * 22.4px); }
 /* the file name and the buttons stay in view, under the top bar, while a long block scrolls past */
 .code-head { position: sticky; top: var(--topbar); z-index: 2; display: flex; align-items: center; justify-content: space-between; gap: 12px; height: 42px; padding: 0 8px 0 20px; border-bottom: 1px solid var(--line); background: var(--surface); font-size: 12px; color: var(--text-3); }
 .code-lang { font-weight: 500; letter-spacing: .04em; }
@@ -632,9 +640,9 @@ html:has(.orbit-panel[open]) { overflow: hidden; }
 .prose .has-lines .line.is-del::before { background: linear-gradient(color-mix(in srgb, var(--x-str) 12%, transparent), color-mix(in srgb, var(--x-str) 12%, transparent)), var(--surface); }
 /* wrapped on request: long lines break instead of scrolling sideways, continuation lines hang clear of the numbers */
 .prose .is-wrap pre code { width: auto; min-width: 0; white-space: normal; } /* normal: the line breaks between the rows would otherwise show as empty rows */
-.prose .is-wrap .line { display: block; white-space: pre-wrap; overflow-wrap: anywhere; }
-.prose .is-wrap.has-lines .line { position: relative; padding-left: calc(var(--ln, 2) * 1ch + 40px); }
-.prose .is-wrap.has-lines .line::before { position: absolute; left: 0; top: 0; margin-right: 0; background: none; }
+.prose .is-wrap .line { display: block; min-height: 1.6em; padding-left: calc(20px + 2ch); text-indent: -2ch; white-space: pre-wrap; overflow-wrap: anywhere; }
+.prose .is-wrap.has-lines .line { position: relative; padding-left: calc(var(--ln, 2) * 1ch + 40px + 2ch); }
+.prose .is-wrap.has-lines .line::before { text-indent: 0; position: absolute; left: 0; top: 0; margin-right: 0; background: none; }
 /* long blocks fold to their first lines until expanded (only with JavaScript; without it they show in full) */
 .js .prose .codeblock.is-long:not(.is-open) pre {
   max-height: calc(var(--fold) * 1.6em + 18px); overflow-y: hidden;
@@ -1003,7 +1011,7 @@ html.lb-lock { overflow: hidden; }
 .series-list { margin-top: 10px; }
 .series-item { display: flex; gap: 12px; padding: 7px 8px; margin: 0 -8px; border-radius: 10px; font-size: 15px; line-height: 1.5; color: var(--text-2); transition: background-color .2s, color .2s; }
 a.series-item:hover { background: color-mix(in srgb, var(--text) 5%, transparent); color: var(--text); }
-.series-item.is-current { color: var(--text); font-weight: 600; }
+.series-item.is-current { background: color-mix(in srgb, var(--link) 10%, transparent); color: var(--text); font-weight: 600; }
 .series-n { flex: none; min-width: 1.6em; color: var(--text-3); font-weight: 500; }
 .series-item.is-current .series-n { color: var(--link); }
 .series:not(.is-all) .is-far { display: none; }
@@ -1082,7 +1090,7 @@ a.series-item:hover { background: color-mix(in srgb, var(--text) 5%, transparent
 
 /* ---------- comments ----------
    Monogram avatars like Contacts, a quiet hairline between threads; the form uses the same soft fields as the search */
-.comments { margin-top: 72px; padding-top: 40px; border-top: 1px solid var(--line); scroll-margin-top: 88px; }
+.comments { margin-top: 72px; padding-top: 40px; border-top: 1px solid var(--line); scroll-margin-top: 96px; }
 .cm-title { margin-top: 10px; font: 600 28px/1.3 var(--font-display); letter-spacing: -.015em; }
 .cm-count { margin-left: .4em; font-weight: 500; color: var(--text-3); }
 .cm-notice { margin-top: 20px; padding: 14px 18px; border-radius: 14px; background: var(--surface); font-size: 14px; color: var(--text-2); }
@@ -1236,7 +1244,7 @@ a.cm-time:hover { color: var(--text-2); }
 }
 
 /* headings land just below the sticky bar when picked from the outline */
-.prose h2, .prose h3, .article-title { scroll-margin-top: 88px; }
+.prose h2, .prose h3, .article-title { scroll-margin-top: 96px; }
 
 /* ---------- printing, and "save as PDF" ----------
    always the light colours (paper is white), no navigation or controls, folded code and stacks laid out in full */
@@ -1310,3 +1318,74 @@ a.cm-time:hover { color: var(--text-2); }
 .codeblock .comment { color: var(--x-com); }
 .codeblock .entity.name { color: var(--x-fdecl); }
 .prose math[display="block"] { overflow-x:auto; padding: .5em 0; }
+@media screen and (max-width: 640px) {
+  .prose table { min-width: 560px; }
+  .prose tr > :first-child { min-width: 108px; }
+  .article-bar { gap: 8px; margin-top: 24px; }
+  .article-meta { gap: 4px 10px; }
+  .article-meta > * { white-space: nowrap; }
+  .code-side .code-lang { display: none; }
+}
+@media screen {
+  .prose .table-wrap { scrollbar-width: thin; }
+  .prose .media.is-image { --media-edge: var(--line-strong); border-radius: 12px; }
+  .prose .media-cap { font-size: 13px; }
+  .code-head { height: 46px; }
+  .code-copy, .code-wrap { height: 44px; padding: 8px 12px; }
+  .code-side > button + button { margin-left: 0; }
+  .code-copy.is-ok { color: #2e9e5b; background: color-mix(in srgb, #2e9e5b 12%, transparent); }
+}
+
+@media screen {
+  .more-left { --edge-left: transparent; }
+  .more-right { --edge-right: transparent; }
+  :is(.more-left, .more-right) {
+    mask-image: linear-gradient(to right, var(--edge-left, black), black 24px, black calc(100% - 24px), var(--edge-right, black));
+  }
+  .js .prose .codeblock.is-long:not(.is-open) pre.more-right {
+    mask-image: linear-gradient(black calc(100% - 90px), #0002), linear-gradient(to left, transparent, black 24px);
+    mask-composite: intersect;
+  }
+}
+
+.bh-head, .bh-search { position: relative; }
+.bh-search { z-index: 6; height: 46px; padding-right: 4px; }
+.bh-search .search-pop { left: auto; width: min(400px, 100vw - 2 * var(--gutter)); }
+.search-pop, .search-pop.glass, .share-menu.glass {
+  background: var(--bg); border: 1px solid var(--line); box-shadow: 0 10px 36px #0002;
+}
+.search-clear, .notfound button {
+  width: 44px; height: 44px; flex: none; cursor: pointer; border-radius: 50%;
+  background: transparent; color: var(--text-2); font-size: 22px; border: none;
+}
+.js [data-search-wrap] input::-webkit-search-cancel-button { display: none; }
+.search-wrap .search-clear { position: absolute; right: 4px; top: 0; }
+.js .search-wrap:has(.search-clear:not([hidden])) input { padding-right: 30px; }
+.filters .seg { height: 52px; --r: 26px; }
+.share-btn, .article-tags a, .share-menu [role="menuitem"] { min-height: 44px; }
+.share-menu { max-height: calc(100dvh - 32px); overflow: auto; }
+@media (max-width: 799px) {
+  .js .bh-search { position: absolute; inset: calc(100% - 10px) 0 auto; grid-area: auto; margin: 0; background: var(--bg); box-shadow: 0 4px 16px #0002; }
+  .bh-search .search-pop { width: 100%; }
+}
+@media (max-width: 640px) {
+  .share-menu.glass { inset: auto 12px calc(12px + env(safe-area-inset-bottom, 0px)); }
+}
+.blog-sections a { padding: 6px 12px; border-radius: 999px; }
+.blog-sections [aria-current] { background: color-mix(in srgb, var(--text) 9%, transparent); }
+.blog-sections [aria-current]::after { display: none; }
+@media (max-width: 480px) {
+  .blog-sections { gap: 4px; font-size: clamp(16px, 5vw, 21px); }
+  .blog-sections a { padding-inline: 7px; }
+  .bh-rss svg { display: none; }
+}
+.blog-home .page-main > .container { display: flex; flex-direction: column; min-height: calc(100svh - var(--topbar)); }
+.blog-home .archive-foot { margin-top: auto; padding-top: 56px; }
+[data-theme="light"] .feature { background: linear-gradient(115deg, #eef3fa, #d4e5fb); color: var(--text); }
+[data-theme="light"] .feature :is(.feature-meta, .feature-desc, strong) { color: var(--text-2); }
+[data-theme="light"] .feature-media { opacity: .15; }
+[data-theme="light"] .weekly-wave { opacity: .45; }
+.cm-form .cm-more-in { padding-bottom: 4px; }
+.notfound.container { display: flex; flex-direction: column; align-items: center; padding: 48px var(--gutter) 0; }
+.notfound .search { margin-top: 24px; background: var(--surface); width: min(100%, 440px); padding-right: 4px; flex: none; }
+.notfound .site-foot { margin-top: auto; width: 100%; }

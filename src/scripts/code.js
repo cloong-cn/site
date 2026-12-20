@@ -10,8 +10,10 @@
   /* ------------------------------------------------------------ code: copy button */
   [].forEach.call(prose.querySelectorAll('.code-copy'), function (b) {
     b.hidden = false;
+    b.setAttribute('aria-label', '复制');
+    b.setAttribute('aria-live', 'polite');
     /* both words share one cell, so the button keeps its width: one leaves upward as the other comes in */
-    b.innerHTML = '<span class="cc-in"><span class="cc-idle">复制</span><span class="cc-done">' + check + '<span>已复制</span></span></span>';
+    b.innerHTML = '<span class="cc-in" aria-hidden="true"><span class="cc-idle">复制</span><span class="cc-done">' + check + '<span>已复制</span></span></span>';
     var word = b.querySelector('.cc-done > span');
     var t = 0;
     b.addEventListener('click', function () {
@@ -22,7 +24,7 @@
         b.classList.add('is-done');
         b.setAttribute('aria-label', word.textContent);
         clearTimeout(t);
-        t = setTimeout(function () { b.classList.remove('is-done', 'is-ok'); b.removeAttribute('aria-label'); }, 1600);
+        t = setTimeout(function () { b.classList.remove('is-done', 'is-ok'); b.setAttribute('aria-label', '复制'); }, 1600);
       }
       function fallback() {
         var ta = document.createElement('textarea');
@@ -45,7 +47,7 @@
      The button shows only on blocks whose longest line does not fit. That is worked out from the column count the
      build wrote down, so no block has to be laid out to find out. Wrapping is remembered for the next articles. */
   var CH = 8.43; /* the width of one column at the code's font size */
-  var wrapBlocks = [].slice.call(prose.querySelectorAll('.codeblock'));
+  var wrapBlocks = [].slice.call(prose.querySelectorAll('.codeblock:not(.is-tree)'));
   var wrapPref = false;
   try { wrapPref = localStorage.getItem('code-wrap') === '1'; } catch (e) { /* no storage */ }
   function fitWrap() {

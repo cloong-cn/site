@@ -1,7 +1,7 @@
 (function () {
   'use strict';
   var Site = window.Site, html = document.documentElement;
-  var finePointer = window.matchMedia('(hover: hover) and (pointer: fine)');
+  var finePointer = window.matchMedia('(hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference)');
   /* ======================================================================
      The planet project's tile: the same scene, live, at the size of the tile. It follows the theme and catches
      the pointer like the big one, and is only drawn once the tile comes near the screen
@@ -57,7 +57,7 @@
       };
       var tileEl = liveCanvas.closest('.tile') || liveCanvas;
       tileEl.addEventListener('pointermove', function (e) {
-        if (e.pointerType !== 'mouse') return;
+        if (!finePointer.matches || e.pointerType !== 'mouse') return;
         lx = e.clientX; ly = e.clientY;
         if (!lRaf) lRaf = requestAnimationFrame(liveFrame);
       });
@@ -80,4 +80,24 @@
     if ('ResizeObserver' in window) new ResizeObserver(liveLayout).observe(liveCanvas);
     else window.addEventListener('resize', liveLayout);
   }
+})();
+
+(function () {
+  var preview = document.querySelector('.project-preview');
+  if (!preview) return;
+  var image = preview.querySelector('img');
+  document.querySelectorAll('.tile-zoom').forEach(function (button) {
+    button.hidden = false;
+    button.addEventListener('click', function () {
+      var source = button.parentNode.querySelector('img');
+      image.alt = source.alt;
+      image.src = source.src;
+      preview.showModal();
+    });
+  });
+  preview.addEventListener('click', function (event) {
+    if (event.target === image) image.classList.toggle('zoomed');
+    else preview.close();
+  });
+  preview.addEventListener('close', function () { image.classList.remove('zoomed'); });
 })();

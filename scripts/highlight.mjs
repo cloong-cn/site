@@ -162,6 +162,7 @@ export function codeBlock(text, info) {
     ? `<span class="code-title">${esc(title)}</span><span class="code-side"><span class="code-lang">${esc(name)}</span>${tools}</span>`
     : `<span class="code-lang">${esc(name)}</span><span class="code-side">${tools}</span>`;
   const cls = ['codeblock'];
+  if (/^(tree|ascii)$/i.test(lang) || /^[ \t│|]*(?:[├└]─|[+|`\\]--)/m.test(text)) cls.push('is-tree');
   if (numbered) cls.push('has-lines');
   if (folds) cls.push('is-long');
   /* --rows: the block's exact height is known without laying it out, so off-screen blocks can wait (blog.css) */

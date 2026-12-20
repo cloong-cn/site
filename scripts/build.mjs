@@ -680,7 +680,7 @@ async function buildAssets() {
     ['site-home.js', [...landing, 'home.js']],
     ['site-blog-search.js', ['blog-search.js']],
     ['site-blog-home.js', [...landing, 'blog-search.js', 'bloghome.js', 'now.js']],
-    ['site-archive.js', ['archive.js']],
+    ['site-archive.js', ['blog-search.js', 'archive.js']],
     ['site-album.js', ['ruler.js', 'toc.js']],
     ['site-blog.js', ['orbit-wheel.js', 'toc.js', 'article.js', 'code.js', 'linkcard.js', 'post-extras.js']],
     ['site-media.js', ['media.js']],
@@ -970,13 +970,13 @@ if (worker) {
   ({ weeklyCount, archiveCount } = plan);
   archiveIndex = await searchIndex();
   const templates = {
-    home: ctx => homePage(cfg, ctx), about: ctx => aboutPage(cfg, ctx), work: ctx => workPage(cfg, ctx),
-    blog: ctx => blogHomePage(cfg, ctx, notes, tagIndex(notes), issues),
-    weekly: (ctx, i) => weeklyPage(cfg, ctx, issues, weeks.slice(i * 12, i * 12 + 12), i + 1, weeklyCount),
+    home: ctx => homePage(cfg, ctx, posts), about: ctx => aboutPage(cfg, ctx), work: ctx => workPage(cfg, ctx),
+    blog: ctx => blogHomePage(cfg, ctx, notes, tagIndex(notes), issues, archiveIndex || posts),
+    weekly: (ctx, i) => weeklyPage(cfg, ctx, issues, weeks.slice(i * 12, i * 12 + 12), i + 1, weeklyCount, archiveIndex || posts),
     article: (ctx, i) => postPage(cfg, ctx, posts[i], posts[i + 1], posts[i - 1]),
     archive: (ctx, i) => archivePage(cfg, ctx, posts, tags, i + 1, archiveCount, archiveIndex),
     gallery: ctx => galleryPage(cfg, ctx, albums), album: (ctx, i) => albumPage(cfg, ctx, albums[i]),
-    missing: ctx => notFoundPage(cfg, ctx), admin: ctx => adminPage(cfg, ctx, posts), trap: ctx => trapPage(cfg, ctx),
+    missing: ctx => notFoundPage(cfg, ctx, posts), admin: ctx => adminPage(cfg, ctx, posts), trap: ctx => trapPage(cfg, ctx),
     redirect: (ctx, i) => redirectPage(cfg, ctx, `/blog/${posts[i].slug}/`, posts[i].title),
   };
   pages = plan.pages.map(([kind, path, index]) => ({
@@ -995,13 +995,13 @@ async function searchIndex() {
 }
 async function nodePages() {
   const pages = [
-    { path: '/', render: (ctx) => homePage(cfg, ctx) },
+    { path: '/', render: (ctx) => homePage(cfg, ctx, posts) },
     { path: '/about/', render: (ctx) => aboutPage(cfg, ctx) },
     ...(cfg.work?.projects?.length ? [{ path: '/work/', render: (ctx) => workPage(cfg, ctx) }] : []),
-    { path: '/blog/', render: (ctx) => blogHomePage(cfg, ctx, notes, tagIndex(notes), issues) },
+    { path: '/blog/', render: (ctx) => blogHomePage(cfg, ctx, notes, tagIndex(notes), issues, archiveIndex || posts) },
     ...Array.from({ length: weeklyCount }, (_, i) => ({
       path: pageUrl(WEEKLY, i + 1),
-      render: ctx => weeklyPage(cfg, ctx, issues, weeks.slice(i * 12, i * 12 + 12), i + 1, weeklyCount),
+      render: ctx => weeklyPage(cfg, ctx, issues, weeks.slice(i * 12, i * 12 + 12), i + 1, weeklyCount, archiveIndex || posts),
     })),
     ...posts.map((p, i) => ({ post: p, index: i, path: `/blog/${p.slug}/`, render: (ctx) => postPage(cfg, ctx, p, posts[i + 1], posts[i - 1]) })),
     /* after the articles, so an article that happens to be called "archive" cannot take its place (checks() warns) */
@@ -1011,7 +1011,7 @@ async function nodePages() {
     })),
     ...(albums.length ? [{ path: '/gallery/', render: (ctx) => galleryPage(cfg, ctx, albums) }] : []),
     ...albums.map((a) => ({ path: `/gallery/${a.slug}/`, render: (ctx) => albumPage(cfg, ctx, a) })),
-    { path: '/404.html', render: (ctx) => notFoundPage(cfg, ctx) },
+    { path: '/404.html', render: (ctx) => notFoundPage(cfg, ctx, posts) },
     /* the admin page: Nginx / Caddy show it only at its secret address (admin.path), never at /_admin/ itself;
        /admin/, /wp-login.php … get the decoy page instead */
     ...(cfg.admin?.enabled ? [{ path: '/_admin/', render: (ctx) => adminPage(cfg, ctx, posts) }, { path: '/_trap/', render: (ctx) => trapPage(cfg, ctx) }] : []),
