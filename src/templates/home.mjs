@@ -1,5 +1,5 @@
 import { weekDialog } from './weather.mjs';
-import { esc, icon, topNav, footer, picture, placeholder } from './util.mjs';
+import { esc, icon, topNav, footer, latestPosts, picture, placeholder } from './util.mjs';
 
 function hud() {
   return `<div class="hud container">
@@ -27,13 +27,14 @@ ${hud()}
 }
 
 function project(p, ctx) {
+  const description = p.live === 'planet'
+    ? esc(p.desc).replace(/[^。！？]*鼠标[^。！？]*[。！？]?$/, '<span class="pointer-hint">$&</span>')
+    : esc(p.desc);
   const links = [
     p.source && `<a href="${esc(p.source)}" target="_blank" rel="noopener">源码 ${icon.external}</a>`,
     p.demo && `<a href="${esc(p.demo)}" target="_blank" rel="noopener">演示 ${icon.external}</a>`,
   ].filter(Boolean);
-  const title = p.postHref
-    ? `<a href="${esc(ctx.href(p.postHref))}">${esc(p.name)}${icon.external}</a>`
-    : esc(p.name);
+  if (p.postHref) links.push(`<a href="${esc(ctx.href(p.postHref))}">相关文章 ${icon.arrow}</a>`);
   const src = p.image?.startsWith('/') ? ctx.href(p.image) : p.image;
   let media = '';
   if (p.live === 'planet') {
@@ -47,9 +48,10 @@ function project(p, ctx) {
   }
 
   return `<article class="tile">
-${media ? `<div class="tile-media">${media}</div>` : ''}
-<h2 class="project-name">${title}</h2>
-${p.desc ? `<p class="project-desc">${esc(p.desc)}</p>` : ''}
+<div class="tile-media">${media || `<span class="tile-placeholder" aria-hidden="true">${esc(p.name)}</span>`}
+${p.live !== 'planet' && media ? `<button class="tile-zoom" type="button" aria-label="放大查看${esc(p.name)}截图" hidden>＋</button>` : ''}</div>
+<h2 class="project-name">${esc(p.name)}</h2>
+${p.desc ? `<p class="project-desc">${description}</p>` : ''}
 ${p.stack ? `<p class="project-stack">${esc(p.stack)}</p>` : ''}
 ${links.length ? `<div class="project-links">${links.join('')}</div>` : ''}
 </article>`;
@@ -68,6 +70,7 @@ ${lead ? `<p>${esc(lead)}</p>` : ''}
 <div class="work-grid">
 ${projects.map((p) => project(p, ctx)).join('\n')}
 </div>
+<dialog class="project-preview" aria-label="作品截图"><button type="button" autofocus aria-label="关闭截图">×</button><img alt=""></dialog>
 ${footer(cfg, ctx)}
 </main>`,
     scripts: ['site-core.js', 'site-work.js'],
@@ -100,7 +103,7 @@ ${footer(cfg, ctx)}
   };
 }
 
-export function homePage(cfg, ctx) {
+export function homePage(cfg, ctx, posts = []) {
   return {
     path: '/',
     data: {
@@ -115,6 +118,11 @@ export function homePage(cfg, ctx) {
     body: `${topNav(cfg, ctx, { home: true })}
 <main id="main" class="home-main">
 ${hero(cfg, ctx)}
+<div class="container home-latest">
+${posts.length ? '<a class="down-link" href="#latest" aria-label="下滑查看最新文章">↓</a>' : ''}
+${latestPosts(posts, ctx)}
+${footer(cfg, ctx)}
+</div>
 </main>
 ${weekDialog()}`,
     scripts: ['site-core.js', 'site-home.js'],

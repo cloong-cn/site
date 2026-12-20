@@ -393,6 +393,7 @@ impl Site<'_> {
             let nav = match path {
                 "/work/" => "work",
                 "/about/" => "about",
+                "/404.html" => "missing",
                 p if p.starts_with("/gallery/") => "gallery",
                 _ => "blog",
             };
@@ -433,7 +434,7 @@ impl Site<'_> {
             String::new()
         };
         let footer = format!(
-            r#"<div class="article-foot"><footer class="site-foot"><span>© <span data-current-year>{}</span> {}</span><nav aria-label="页脚"><a href="/blog/">博客</a><a href="/rss.xml">RSS</a></nav></footer></div>"#,
+            r##"<div class="article-foot"><footer class="site-foot"><span>© <span data-current-year>{}</span> {}</span><nav aria-label="页脚"><a href="/blog/">博客</a><a href="/rss.xml">RSS</a><a href="#top">回到顶部 ↑</a></nav></footer></div>"##,
             Utc::now().year(),
             field(self.site, "name")
         );
@@ -549,9 +550,19 @@ fn local(s: &str) -> bool {
 fn pages(site: &mut Site, all: &[V], albums: &[V]) -> Result<()> {
     let cfg = site.site;
     let name = field(cfg, "name");
+    let rows = all.iter().take(3).map(|p| format!(
+        r#"<li><a class="row" href="/blog/{}/"><time datetime="{date}">{date}</time><h3 class="row-title">{}</h3>{}</a></li>"#,
+        field(p, "slug"), field(p, "title"), text(&site.parts, "external"), date = field(p, "date")
+    )).collect::<String>();
+    let latest = if rows.is_empty() { String::new() } else {
+        fill(text(&site.parts, "latest"), json!({"ROWS":rows}))
+    };
+    let footer = fill(text(&site.parts, "footer"), json!({"NAME":name}));
     let home = fill(
         text(&site.parts, "home"),
-        json!({"BRAND":field(cfg,"brand"),"NAME":name,"INTRO":field(&cfg["hero"],"intro"),"ROLE":field(cfg,"role")}),
+        json!({"LATEST":if latest.is_empty() { String::new() } else {
+            format!(r##"<a class="down-link" href="#latest" aria-label="下滑查看最新文章">↓</a>{latest}"##)
+        },"BRAND":field(cfg,"brand"),"NAME":name,"INTRO":field(&cfg["hero"],"intro"),"ROLE":field(cfg,"role")}),
     );
     site.page("/", text(cfg, "title"), "home", home, "site-home.js", None)?;
     let mut work = format!(
@@ -564,15 +575,22 @@ fn pages(site: &mut Site, all: &[V], albums: &[V]) -> Result<()> {
             work += r#"<div class="tile-media"><canvas class="live-canvas" data-live="planet"></canvas></div>"#
         } else if local(text(p, "image")) {
             work += &format!(
-                r#"<div class="tile-media"><img loading="lazy" src="{}" alt="{}"></div>"#,
+                r#"<div class="tile-media"><img loading="lazy" src="{}" alt="{1}"><button class="tile-zoom" type="button" aria-label="放大查看{1}截图" hidden>＋</button></div>"#,
                 field(p, "image"),
                 field(p, "name")
             )
+        } else {
+            work += &format!(r#"<div class="tile-media"><span class="tile-placeholder" aria-hidden="true">{}</span></div>"#, field(p, "name"));
+        }
+        let mut desc = field(p, "desc");
+        if p["live"] == "planet" {
+            if let Some((copy, hint)) = desc.trim_end_matches('。').rsplit_once('。').filter(|(_, hint)| hint.contains("鼠标")) {
+                desc = format!(r#"{copy}。<span class="pointer-hint">{hint}。</span>"#);
+            }
         }
         work += &format!(
-            r#"<div class="tile-body"><h2>{}</h2><p>{}</p><p>{}</p>"#,
+            r#"<div class="tile-body"><h2 class="project-name">{}</h2><p class="project-desc">{desc}</p><p class="project-stack">{}</p><div class="project-links">"#,
             field(p, "name"),
-            field(p, "desc"),
             field(p, "stack")
         );
         for (k, label) in [("source", "源码"), ("demo", "演示")] {
@@ -596,13 +614,13 @@ fn pages(site: &mut Site, all: &[V], albums: &[V]) -> Result<()> {
                 )
             }
         }
-        work += "</div></article>";
+        work += "</div></div></article>";
     }
     site.page(
         "/work/",
         "作品",
         "portfolio",
-        work + "</div></main>",
+        work + r#"</div><dialog class="project-preview" aria-label="作品截图"><button type="button" autofocus aria-label="关闭截图">×</button><img alt=""></dialog>"# + &footer + "</main>",
         "site-work.js",
         None,
     )?;
@@ -634,16 +652,15 @@ fn pages(site: &mut Site, all: &[V], albums: &[V]) -> Result<()> {
         "/about/",
         "关于",
         "profile",
-        about + "</dl></div></main>",
+        about + "</dl></div>" + &footer + "</main>",
         "site-work.js",
         None,
     )?;
     site.page(
         "/404.html",
         "页面不存在",
-        "blog",
-        r#"<main class="container subpage"><h1>页面不存在</h1><a href="/">回到首页</a></main>"#
-            .into(),
+        "notfound-page",
+        fill(text(&site.parts, "missing"), json!({"NAME":name,"LATEST":latest})),
         "",
         None,
     )?;
@@ -702,26 +719,25 @@ fn pages(site: &mut Site, all: &[V], albums: &[V]) -> Result<()> {
         )?;
     }
     let weekly = "/blog/series/ai-weekly/";
-    let header = format!(
-        r#"<main id="main" class="page-main"><div class="container"><header class="archive-head"><nav class="blog-sections"><a href="/blog/">技术笔记</a> {} <a href="/blog/archive/">全部文章</a></nav><form class="search glass" action="/blog/archive/"><input type="search" name="q" placeholder="搜索文章"></form></header>"#,
-        if weeks.is_empty() {
-            ""
-        } else {
-            r#"<a href="/blog/series/ai-weekly/">AI 周报</a>"#
-        }
-    );
+    let search = if key.is_empty() {
+        format!(r#"data-search-entries="{}""#, esc(&index))
+    } else {
+        format!(r#"data-search-url="{key}""#)
+    };
+    let header = String::from(r#"<main id="main" class="page-main"><div class="container">"#)
+        + &fill(text(&site.parts, "weeklyHeader"), json!({"SEARCH":search}));
     let notes = all.iter().filter(|v| !issue(v)).collect::<Vec<_>>();
     site.page(
         "/blog/",
         "博客",
         "blog blog-home",
-        blog_index(site, &notes, !weeks.is_empty()),
+        blog_index(site, &notes, !weeks.is_empty(), &search),
         "site-blog-home.js",
         None,
     )?;
     let weeks = weeks.into_iter().rev().collect::<Vec<_>>();
     for (i, chunk) in weeks.chunks(12).enumerate() {
-        let mut body = header.clone() + "<h1>AI 周报</h1>";
+        let mut body = header.clone();
         for (date, entries) in chunk {
             body += &format!(
                 "<section class=\"weekly-past\"><h2>{date} 至 {}</h2>{}</section>",
@@ -738,9 +754,9 @@ fn pages(site: &mut Site, all: &[V], albums: &[V]) -> Result<()> {
         site.page(
             &url(weekly, i + 1),
             &title,
-            "blog",
-            body + "</div></main>",
-            "",
+            "blog blog-home",
+            body + r#"<div class="archive-foot">"# + &footer + "</div></div></main>",
+            "site-blog-search.js",
             None,
         )?
     }
@@ -1144,7 +1160,7 @@ pub fn cli() -> Result<()> {
     )
 }
 
-fn blog_index(site: &Site, notes: &[&V], issues: bool) -> String {
+fn blog_index(site: &Site, notes: &[&V], issues: bool, search: &str) -> String {
     let first = notes
         .iter()
         .find(|p| p["pinned"] == true || items(p, "extra").any(|s| s == "pinned: true"))
@@ -1224,7 +1240,7 @@ fn blog_index(site: &Site, notes: &[&V], issues: bool) -> String {
     }
     fill(
         text(&site.parts, if issues { "withWeekly" } else { "blog" }),
-        json!({"LEAD":field(&site.site["blog"],"lead"),"NOW":field(&site.site["hero"],"now"),"NAME":field(site.site,"name"),"FEATURE":feature,"ROWS":rows}),
+        json!({"SEARCH":search,"LEAD":field(&site.site["blog"],"lead"),"NOW":field(&site.site["hero"],"now"),"NAME":field(site.site,"name"),"FEATURE":feature,"ROWS":rows}),
     )
 }
 fn related(all: &[V], info: &V, groups: &[Vec<usize>], i: usize) -> String {

@@ -1,5 +1,5 @@
 import { weekDialog } from './weather.mjs';
-import { esc, md, ymd, longDate, icon, topNav, footer, picture, wan } from './util.mjs';
+import { esc, md, ymd, longDate, icon, topNav, footer, latestPosts, picture, wan } from './util.mjs';
 
 /* the same floating capsule as the home page (util.mjs) */
 const pageTop = (cfg, ctx, current) => topNav(cfg, ctx, { current });
@@ -119,7 +119,10 @@ function issueName(post) {
   return esc(post.title.replace(/^AI 周报 · \d+ 第 \d+ 周｜/, ''));
 }
 
-function blogHeader(ctx, current, lead, count) {
+export function blogHeader(ctx, current, lead, count, posts) {
+  const searchData = typeof posts === 'string'
+    ? `data-search-url="${esc(ctx.asset(posts))}"`
+    : `data-search-entries="${esc(JSON.stringify(posts.map(p => [p.slug, p.title, ymd(p.date), p.tags || [], p.description, ctx.preview ? ctx.href(BLOG + p.slug + '/') : null])))}"`;
   const sections = [[BLOG, '技术笔记'], [WEEKLY, 'AI 周报']];
   const title = count ? `<nav class="blog-sections" aria-label="博客栏目">
 ${sections.map(([path, label]) => current === path
@@ -130,9 +133,12 @@ ${sections.map(([path, label]) => current === path
 ${title}
 ${lead ? `<p class="bh-lead">${esc(lead)}</p>` : ''}
 <button type="button" class="bh-search-toggle" aria-controls="bh-search" aria-expanded="false" aria-label="搜索文章">${icon.search}</button>
-<form class="bh-search" id="bh-search" action="${ctx.href(ARCHIVE)}" method="get" role="search">
+<form class="bh-search" id="bh-search" data-search-wrap ${searchData} action="${ctx.href(ARCHIVE)}" method="get" role="search">
 ${icon.search}<label class="sr-only" for="bh-q">搜索文章</label>
-<input id="bh-q" name="q" type="search" placeholder="搜索文章" autocomplete="off" enterkeyhint="search">
+<input id="bh-q" name="q" type="search" placeholder="搜索文章" autocomplete="off" enterkeyhint="search" role="combobox" aria-expanded="false" aria-autocomplete="list" aria-controls="search-pop">
+<button type="button" class="search-clear" hidden aria-label="清除搜索">×</button>
+<div class="search-pop" id="search-pop" role="listbox" aria-label="搜索结果" data-search-pop hidden></div>
+<span class="sr-only" role="status" data-result-count></span>
 </form>
 <a class="text-link bh-rss" href="${ctx.href('/rss.xml')}" aria-label="RSS 订阅">
 <svg width="16" height="16" viewBox="0 0 20 20" fill="none" aria-hidden="true"><circle cx="4" cy="16" r="1.7" fill="currentColor"/><path d="M3 9a8 8 0 0 1 8 8M3 3a14 14 0 0 1 14 14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>RSS</a>
@@ -166,13 +172,13 @@ ${number > 1 ? link(number - 1, '上一页') : '<span></span>'}
 ${number < total ? link(number + 1, '下一页') : '<span></span>'}</nav>`;
 }
 
-export function weeklyPage(cfg, ctx, issues, weeks = groupWeeks(issues), number = 1, total = 1) {
+export function weeklyPage(cfg, ctx, issues, weeks = groupWeeks(issues), number = 1, total = 1, allPosts = issues) {
   const description = '每周整理 AI 领域的新工具、研究与实践。';
   return {
     path: pageUrl(WEEKLY, number), title: number === 1 ? 'AI 周报' : 'AI 周报 · 第 ' + number + ' 页', description, bodyClass: 'blog blog-home',
     body: `${pageTop(cfg, ctx, 'blog')}
 <main id="main" class="page-main"><div class="container">
-${blogHeader(ctx, WEEKLY, `共 ${issues.length} 期 · ${description}`, issues.length)}
+${blogHeader(ctx, WEEKLY, `共 ${issues.length} 期 · ${description}`, issues.length, allPosts)}
 ${weeks.map(([range, entries]) => `<section class="weekly-past"><h2>${range}</h2>
 <ol>${entries.map(p => `<li><a href="${ctx.href(`${BLOG}${p.slug}/`)}">
 <time class="num" datetime="${ymd(p.date)}">${ymd(p.date)}</time><h3>${issueName(p)}</h3>${icon.arrow}</a></li>`).join('')}</ol></section>`).join('')}
@@ -183,7 +189,7 @@ ${pager(ctx, WEEKLY, number, total)}
   };
 }
 
-export function blogHomePage(cfg, ctx, posts, tags, issues = []) {
+export function blogHomePage(cfg, ctx, posts, tags, issues = [], allPosts = posts) {
   const lead = cfg.blog?.lead || '';
   const first = posts.find((p) => p.pinned) || posts[0];
   const archiveHref = ctx.href(ARCHIVE);
@@ -204,7 +210,7 @@ export function blogHomePage(cfg, ctx, posts, tags, issues = []) {
     body: `${pageTop(cfg, ctx, 'blog')}
 <main id="main" class="page-main" data-blog-home data-archive-href="${esc(archiveHref)}">
 <div class="container">
-${blogHeader(ctx, BLOG, lead, issues.length)}
+${blogHeader(ctx, BLOG, lead, issues.length, allPosts)}
 <div class="bh-highlights">
 ${first ? feature(first, ctx) : '<p class="empty">还没有发布技术笔记。</p>'}
 ${now(cfg, ctx)}
@@ -242,11 +248,12 @@ export function archivePage(cfg, ctx, posts, tags, number = 1, total = 1, index 
 <div class="container"><header class="archive-head">
 <a class="back" href="${ctx.href(BLOG)}">${icon.back} 博客</a>
 <h1 class="archive-title">全部文章</h1>
-<p class="archive-sub">共 <span class="num" data-count>${posts.length}</span> 篇，按时间倒序</p>
+<p class="archive-sub"><span data-filtering hidden>筛选中 · </span>共 <span class="num" data-count>${posts.length}</span> 篇，按时间倒序</p>
 </header></div>
 <div class="filters"><div class="container filters-row">
 <div class="search-wrap" data-search-wrap>
 <label class="search glass" data-refract>${icon.search}<span class="sr-only">搜索文章</span><input type="search" placeholder="搜索标题、摘要或标签" autocomplete="off" enterkeyhint="search" role="combobox" aria-expanded="false" aria-controls="search-pop" aria-autocomplete="list"></label>
+<button type="button" class="search-clear" hidden aria-label="清除搜索">×</button>
 <div class="search-pop glass" id="search-pop" role="listbox" aria-label="搜索结果" data-search-pop hidden></div>
 </div>
 <div class="seg glass" role="group" aria-label="按标签筛选" data-seg><span class="seg-thumb" aria-hidden="true"></span>
@@ -259,7 +266,7 @@ ${tags.map((t) => `<button class="chip" type="button" data-tag="${esc(t.name)}" 
 ${pager(ctx, ARCHIVE, number, total)}</div>
 <div data-matches hidden></div>
 <p data-search-status role="status" hidden></p>
-<p class="empty" data-empty hidden>没有找到相关文章，换个关键词试试。</p>
+<p class="empty" data-empty hidden>没有找到相关文章。<button type="button" class="btn" data-reset>查看全部</button></p>
 <div class="archive-foot">${footer(cfg, ctx)}</div>
 </div>
 </main>`,
@@ -479,10 +486,6 @@ export function comments(cfg, ctx, post) {
 <p class="cm-empty" data-empty hidden>还没有评论，来写第一条吧。</p>
 <form class="cm-form" data-form novalidate>
 <div class="cm-replying" data-replying hidden><span>回复 <b data-replying-name></b></span><button type="button" class="cm-link" data-cancel>取消</button></div>
-<div class="cm-compose glass" data-refract>
-<label class="cm-box"><span class="sr-only">评论内容</span><textarea name="content" rows="1" maxlength="4000" placeholder="写下你的想法…" required></textarea></label>
-<button class="cm-send" type="submit" aria-label="发表评论"><svg class="cm-i cm-i-send" width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><svg class="cm-i cm-i-busy" width="18" height="18" viewBox="0 0 20 20" fill="none" aria-hidden="true"><circle cx="10" cy="10" r="7.5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" pathLength="100" stroke-dasharray="68 100"/></svg><svg class="cm-i cm-i-done" width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="m3.5 8.5 3 3 6-7" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></svg></button>
-</div>
 <div class="cm-more"><div class="cm-more-in">
 <div class="cm-row">
 <label class="cm-field"><input name="name" maxlength="40" autocomplete="nickname" placeholder=" " required><span class="cm-label">昵称</span></label>
@@ -491,6 +494,10 @@ export function comments(cfg, ctx, post) {
 </div>
 <div class="cm-actions"><p class="cm-note">评论审核后显示。⌘ / Ctrl + Enter 发送</p><span class="cm-len num" data-len></span></div>
 </div></div>
+<div class="cm-compose glass" data-refract>
+<label class="cm-box"><span class="sr-only">评论内容</span><textarea name="content" rows="1" maxlength="4000" placeholder="写下你的想法…" required></textarea></label>
+<button class="cm-send" type="submit" aria-label="发表评论"><svg class="cm-i cm-i-send" width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><svg class="cm-i cm-i-busy" width="18" height="18" viewBox="0 0 20 20" fill="none" aria-hidden="true"><circle cx="10" cy="10" r="7.5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" pathLength="100" stroke-dasharray="68 100"/></svg><svg class="cm-i cm-i-done" width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="m3.5 8.5 3 3 6-7" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" pathLength="1"/></svg></button>
+</div>
 <div class="cm-trap" aria-hidden="true"><label>留空<input name="website2" tabindex="-1" autocomplete="off"></label></div>
 <p class="cm-status" data-status role="status" aria-live="polite"></p>
 </form>
@@ -868,7 +875,7 @@ export function redirectPage(cfg, ctx, to, title) {
     bodyClass: 'notfound-page',
     head: `<meta http-equiv="refresh" content="0; url=${esc(ctx.href(to))}">\n<meta name="robots" content="noindex">`,
     body: `${pageTop(cfg, ctx, 'blog')}
-<main id="main" class="notfound">
+<main id="main" class="container notfound">
 <p>这篇文章换了地址：</p>
 <a class="btn btn-primary" href="${ctx.href(to)}">${esc(title)} ${icon.arrow}</a>
 </main>`,
@@ -876,16 +883,22 @@ export function redirectPage(cfg, ctx, to, title) {
   };
 }
 
-export function notFoundPage(cfg, ctx) {
+export function notFoundPage(cfg, ctx, posts = []) {
   return {
     path: '/404.html',
     title: '页面不存在',
     bodyClass: 'notfound-page',
     body: `${pageTop(cfg, ctx, '')}
-<main id="main" class="notfound">
-<p class="code num">404</p>
+<main id="main" class="container notfound">
+<h1 class="code num">404</h1>
 <p>这个页面不存在，可能已经被移走了。</p>
 <a class="btn btn-primary" href="${ctx.href('/')}">回到首页 ${icon.arrow}</a>
+<form class="search" role="search" action="${ctx.href(ARCHIVE)}">
+<input type="search" name="q" aria-label="搜索文章" placeholder="搜索标题、摘要或标签">
+<button type="submit" aria-label="搜索">${icon.search}</button>
+</form>
+${latestPosts(posts, ctx)}
+${footer(cfg, ctx)}
 </main>`,
     scripts: ['site-core.js'],
   };

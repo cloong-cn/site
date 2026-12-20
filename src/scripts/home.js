@@ -125,7 +125,7 @@
   }
   function scheduleMeteor() {
     setTimeout(function () {
-      if (!reduce.matches && scene && !document.hidden && !S.day && !meteor && riseAt < 0 && !parked) shootingStar();
+      if (!reduce.matches && scene && !document.hidden && hero.getBoundingClientRect().bottom > 0 && !S.day && !meteor && riseAt < 0 && !parked) shootingStar();
       scheduleMeteor();
     }, 15000 + Math.random() * 30000);
   }
@@ -152,7 +152,7 @@
   }
   if (finePointer.matches) {
     hero.addEventListener('pointermove', function (e) {
-      if (e.pointerType !== 'mouse') return;
+      if (reduce.matches || e.pointerType !== 'mouse') return;
       mx = e.clientX; my = e.clientY;
       if (!pRaf) pRaf = requestAnimationFrame(pointerFrame);
     });

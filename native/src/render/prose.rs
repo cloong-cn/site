@@ -257,6 +257,10 @@ fn code(src: &str, lang: &str) -> Option<String> {
     if src.len() > 65536 || src.lines().any(|l| l.len() > 2000) {
         return None;
     }
+    // Let the shared browser highlighter preserve directory tree alignment.
+    if matches!(lang, "tree" | "ascii") || src.contains("├─") || src.contains("└─") {
+        return None;
+    }
     let syntax = SYNTAX.find_syntax_by_token(match lang {
         "bash" | "shell" => "sh",
         "js" => "javascript",

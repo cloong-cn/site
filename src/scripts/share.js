@@ -68,8 +68,10 @@
     });
     document.body.appendChild(menu);
     var r = btn.getBoundingClientRect(), w = menu.offsetWidth, vw = document.documentElement.clientWidth;
-    menu.style.top = (r.bottom + 8) + 'px';
-    menu.style.left = Math.max(16, Math.min(r.right - w, vw - 16 - w)) + 'px';
+    if (vw > 640) {
+      menu.style.top = Math.min(r.bottom + 8, window.innerHeight - menu.offsetHeight - 16) + 'px';
+      menu.style.left = Math.max(16, Math.min(r.right - w, vw - 16 - w)) + 'px';
+    }
     btn.setAttribute('aria-expanded', 'true');
     menu.querySelector('[role="menuitem"]').focus();
   }

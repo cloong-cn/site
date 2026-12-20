@@ -377,7 +377,7 @@
   function update() {
     raf = 0;
     var turning = wheel && wheel.active();
-    var line = 110, active = 0, pos = 0;
+    var line = rail ? Math.max(100, window.innerHeight / 3) : 110, active = 0, pos = 0;
     /* While a click highlights its destination, keep the actual reading
        position ready for a wheel gesture that interrupts the animation. */
     for (var i = 1; !turning && (!ctl || pinned < 0) && i < N; i++) {
