@@ -11,11 +11,11 @@ import psutil
 generate = run_path(str(Path(__file__).with_name('publish-bench.py')))['generate']
 commands = {'node': ['node', 'scripts/build.mjs'], 'rust': ['engine/target/release/site-build']}
 
-def build(root, name, mode):
+def build(root, name, mode, previous=None):
     out = root / (name + mode)
     env = dict(os.environ, BLOG_ORIGIN='https://example.org', SOURCE_DATE_EPOCH='1790812800',
                SITE_PUBLISH='1', SITE_CACHE_DIR=str(root / (name + '-cache')), SITE_FULL_BUILD='',
-               SITE_PREVIOUS=str(root / (name + 'full')) if mode == 'edit' else '',
+               SITE_PREVIOUS=str(previous or ''),
                CONTENT_DIR=str(root), OUT_DIR=str(out), GALLERY_DIR=str(root / 'empty'))
     peak = 0
     with (root / (name + mode + '.log')).open('w+') as log:
@@ -36,20 +36,28 @@ def build(root, name, mode):
             raise RuntimeError(lines[-2000:])
         print(name, mode, f'{elapsed:.2f}s, peak RSS {peak/2**20:.1f} MiB', flush=True)
         for line in lines.splitlines():
-            if '复用 Markdown' in line:
+            if '复用 Markdown' in line or line.startswith(('Rust sources:', 'Rust built')):
                 print(line, flush=True)
     return out
 
 def compare(root, n):
     blog = generate(root, n)
-    for mode, order in [('full', ('node', 'rust')), ('edit', ('rust', 'node'))]:
-        if mode == 'edit':
+    previous = {}
+    rounds = int(os.getenv('EDIT_ROUNDS', '1'))
+    for trial in range(rounds + 1):
+        order = ('node', 'rust')
+        if (trial % 2 == 1) != (os.getenv('REVERSE') == '1'):
+            order = order[::-1]
+        mode = 'full' if trial == 0 else f'edit{trial}'
+        if trial:
             with (blog / 'post-0.md').open('a') as f:
                 f.write('\n\n文章更新')
-        if os.getenv('REVERSE') == '1':
-            order = order[::-1]
-        dirs = [build(root, name, mode) for name in order]
-        subprocess.run(['node', 'test/compare-output.mjs', *dirs], check=True)
+        for name in order:
+            previous[name] = build(root, name, mode, previous.get(name))
+            cache = root / (name + '-cache')
+            size = sum(p.stat().st_size for p in cache.glob('articles*.json'))
+            print(f'{name} article cache {size/2**20:.1f} MiB', flush=True)
+        subprocess.run(['node', 'test/compare-output.mjs', previous['node'], previous['rust']], check=True)
 
 for size in map(int, sys.argv[1:] or [500, 1000, 5000]):
     with tempfile.TemporaryDirectory() as tmp:

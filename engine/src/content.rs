@@ -161,7 +161,10 @@ fn relationships(posts: &[Value]) -> (Vec<Value>, Vec<Vec<usize>>) {
                 .filter(|&j| j != i)
                 .take(3)
                 .collect();
-            let (minutes, words) = stats(text(p, "text"));
+            let (minutes, words) = match (p["stats"][0].as_u64(), p["stats"][1].as_u64()) {
+                (Some(m), Some(w)) => (m as usize, w as usize),
+                _ => stats(text(p, "text")),
+            };
             json!([minutes, words, related, group])
         })
         .collect();

@@ -4,6 +4,7 @@ mod content;
 use flate2::{write::GzEncoder, Compression};
 use rayon::prelude::*;
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use std::{
     collections::HashSet,
     env, fs,
@@ -26,7 +27,11 @@ fn read(reader: &mut impl BufRead) -> Result<Value> {
     }
     Ok(serde_json::from_str(&line)?)
 }
-fn send_sources(dir: &Path, w: &mut impl Write) -> Result<()> {
+// The worker advertises only complete cache entries. Always check the bytes:
+// publishing from the database can replace every file, even on a one-post edit.
+fn send_sources(dir: &Path, known: &Value, w: &mut impl Write) -> Result<()> {
+    let mut sent = 0;
+    let mut reused = 0;
     if dir.try_exists()? {
         let mut files: Vec<_> = fs::read_dir(dir)?
             .map(|r| r.map(|e| e.file_name()))
@@ -39,13 +44,22 @@ fn send_sources(dir: &Path, w: &mut impl Write) -> Result<()> {
         });
         for file in files {
             let src = fs::read_to_string(dir.join(&file))?;
+            let file = file.to_str().ok_or("invalid file name")?;
+            let key = format!("{:x}", Sha256::digest(src.as_bytes()));
             let (data, body) = content::parse(&src);
-            push(
-                w,
-                &json!({"file":file.to_str().ok_or("invalid file name")?,"data":data,"body":body}),
-            )?;
+            if known[file] == key {
+                reused += 1;
+                push(w, &json!({"file":file,"data":data,"sourceKey":key}))?;
+            } else {
+                sent += 1;
+                push(
+                    w,
+                    &json!({"file":file,"data":data,"sourceKey":key,"body":body}),
+                )?;
+            }
         }
     }
+    println!("Rust sources: {sent} bodies sent, {reused} reused");
     push(w, &Value::Null)?;
     w.flush()?;
     Ok(())
@@ -59,12 +73,14 @@ fn publish_file(path: &Path, data: &[u8]) -> io::Result<()> {
     fs::create_dir_all(path.parent().unwrap())?;
     fs::write(path, data)
 }
-fn collect(dir: &Path, files: &mut Vec<PathBuf>) -> io::Result<()> {
+fn collect(dir: &Path, skip: &HashSet<PathBuf>, files: &mut Vec<PathBuf>) -> io::Result<()> {
     for e in fs::read_dir(dir)? {
         let e = e?;
         let kind = e.file_type()?;
         if kind.is_dir() {
-            collect(&e.path(), files)?;
+            if !skip.contains(&e.path()) {
+                collect(&e.path(), skip, files)?;
+            }
         } else if kind.is_file()
             && matches!(
                 e.path().extension().and_then(|s| s.to_str()),
@@ -170,8 +186,12 @@ fn run() -> Result<()> {
     let mut w = BufWriter::new(child.stdin.take().unwrap());
     let mut r = BufReader::new(child.stdout.take().unwrap());
     let mut linked = HashSet::new();
+    let mut skip = HashSet::new();
+    let blog = out.join("blog");
+    // Custom public files can share article directories. In that case walk them too.
+    let isolated = !root.join("src/public/blog").try_exists()?;
     let result = (|| -> Result<usize> {
-        send_sources(&input.join("blog"), &mut w)?;
+        send_sources(&input.join("blog"), &read(&mut r)?, &mut w)?;
         let meta = read(&mut r)?;
         let plan = content::plan(&meta, preview);
         drop(meta);
@@ -208,6 +228,16 @@ fn run() -> Result<()> {
                 {
                     return Err("missing linked page or sidecar".into());
                 }
+                if isolated {
+                    if let Some(dir) = dest.parent() {
+                        if dir.parent() == Some(blog.as_path())
+                            && !dir.ends_with("archive")
+                            && !dir.ends_with("series")
+                        {
+                            skip.insert(dir.to_owned());
+                        }
+                    }
+                }
                 linked.insert(dest);
             } else {
                 if linked.contains(&dest) {
@@ -235,23 +265,24 @@ fn run() -> Result<()> {
     }
     let mut files = Vec::new();
     if !preview && !dev {
-        collect(&out, &mut files)?;
+        collect(&out, &skip, &mut files)?;
     }
-    let reused = files
-        .par_iter()
-        .map(|f| {
-            if linked.contains(f) {
-                return Ok(1);
-            }
-            let old = previous
-                .as_ref()
-                .map(|dir| dir.join(f.strip_prefix(&out).unwrap()));
-            compress(f, old.as_deref(), if publish { 5 } else { 11 }).map(usize::from)
-        })
-        .sum::<Result<usize>>()?;
+    let reused = skip.len()
+        + files
+            .par_iter()
+            .map(|f| {
+                if linked.contains(f) {
+                    return Ok(1);
+                }
+                let old = previous
+                    .as_ref()
+                    .map(|dir| dir.join(f.strip_prefix(&out).unwrap()));
+                compress(f, old.as_deref(), if publish { 5 } else { 11 }).map(usize::from)
+            })
+            .sum::<Result<usize>>()?;
     println!(
         "Rust built {pages} pages, {} precompressed, {reused} reused in {} ms",
-        files.len(),
+        files.len() + skip.len(),
         started.elapsed().as_millis()
     );
     Ok(())

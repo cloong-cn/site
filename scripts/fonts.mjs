@@ -104,6 +104,23 @@ export async function createFonts({ root, out, log }) {
   const face = (weight, url, range) => `@font-face{font-family:"${FAMILY}";font-weight:${weight};font-display:swap;src:url(${url}) format("woff2");unicode-range:${range}}`;
 
   return {
+    // Only reuse final pages when both shared subsets are identical. The
+    // per-page subsets are covered by the renderer's page dependency key.
+    async restore(cuts) {
+      for (const rel of cuts) {
+        const match = /^fonts\/sc-(?:400|600)\.([a-f0-9]{12})\.woff2$/.exec(rel);
+        if (!match) return false;
+        const key = match[1];
+        if (emitted.has(key)) continue;
+        const cached = path.join(cache, key + '.woff2');
+        if (!existsSync(cached)) return false;
+        const file = path.join(out, 'assets', rel);
+        await mkdir(path.dirname(file), { recursive: true });
+        await writeFile(file, await readFile(cached));
+        emitted.set(key, rel);
+      }
+      return true;
+    },
     /* looks at all the pages first: which characters are worth sharing. pages: [{ html, extra }] */
     async plan(pages) {
       const count = { all: new Map(), heavy: new Map() };
@@ -118,6 +135,8 @@ export async function createFonts({ root, out, log }) {
       const least = Math.max(2, Math.ceil(pages.length * SHARE));
       const pick = (m) => new Set([...m].filter(([, n]) => n >= least).map(([ch]) => ch));
       shared = { all: pick(count.all), heavy: pick(count.heavy) };
+      return createHash('sha256').update([...shared.all].sort().join('')).update('|')
+        .update([...shared.heavy].sort().join('')).digest('hex');
     },
     /* the @font-face rules for one page */
     async faces({ html, extra, deferred, glyphs }, asset) {

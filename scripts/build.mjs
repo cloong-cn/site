@@ -375,6 +375,7 @@ function article(body, file) {
 
 async function* sources() {
   if (worker) {
+    await send(cache?.sources() || {});
     for (;;) {
       const item = await receive();
       if (item === null) return;
@@ -393,12 +394,12 @@ async function loadPosts() {
   marked.use({ renderer: { code: (t) => (/^(math|latex|katex)$/i.test(t.lang || '') ? `<div class="math-display">${tex(t.text, true)}</div>
 ` : codeBlock(t.text, t.lang)) }, extensions: [highlight, wikilink, footnoteDef, footnoteRef, mathBlock, mathInline] }); /* code coloured like Xcode, see highlight.mjs */
   const posts = [];
-  for await (const { file, data, body: source } of sources()) {
-    const body = data.series === 'AI 周报' ? weeklyMarkdown(source) : source;
+  for await (const { file, data, body: source, sourceKey } of sources()) {
+    const body = source !== undefined && data.series === 'AI 周报' ? weeklyMarkdown(source) : source;
     if (data.draft === true && !DEV) continue;
     const slug = file.replace(/\.md$/, '').trim().replace(/\s+/g, '-');
-    const text = plainText(body);
-    const firstPara = text.split(/\n\s*\n/).map((s) => s.replace(/\s+/g, ' ').trim()).find(Boolean) || '';
+    const text = body === undefined ? undefined : plainText(body);
+    const firstPara = text?.split(/\n\s*\n/).map((s) => s.replace(/\s+/g, ' ').trim()).find(Boolean) || '';
     const date = parseDate(data.date);
     const updated = parseDate(data.updated);
     if (data.updated && !updated) console.warn(`  ! ${file}: invalid "updated" (use YYYY-MM-DD)`);
@@ -408,7 +409,11 @@ async function loadPosts() {
       const html = enhance(scrubbed(article(body, file), file));
       return { html, math: math.used, notes: linkNotes.splice(notes), scrubbed: scrubbedFiles.splice(warnings).length > 0 };
     };
-    const parsed = cache ? cache.article(file, body, compile) : compile();
+    const parsed = cache ? cache.article(file, body, compile, sourceKey) : compile();
+    if (worker && body !== undefined) {
+      parsed.sourceKey = sourceKey;
+      parsed.summary = firstPara.length > 120 ? firstPara.slice(0, 118) + '…' : firstPara;
+    }
     linkNotes.push(...parsed.notes);
     if (parsed.scrubbed) scrubbedFiles.push(file);
     if (!date) console.warn(`  ! ${file}: missing or invalid "date" (use YYYY-MM-DD)`);
@@ -420,8 +425,8 @@ async function loadPosts() {
       updated: updated && date && updated > date ? updated : null,
       series: data.series ? String(data.series).trim() : '',
       tags: Array.isArray(data.tags) ? data.tags : data.tags ? [String(data.tags)] : [],
-      description: data.description || (firstPara.length > 120 ? firstPara.slice(0, 118) + '…' : firstPara),
-      ...(worker ? { text } : { minutes: readingMinutes(text), words: wordCount(text).total }),
+      description: data.description || parsed.summary || (firstPara.length > 120 ? firstPara.slice(0, 118) + '…' : firstPara),
+      ...(worker ? { text, stats: body === undefined ? parsed.stats : undefined } : { minutes: readingMinutes(text), words: wordCount(text).total }),
       html: embedAlbums(await media.rewrite(parsed.html, info), slug),
       math: parsed.math, /* this article has a formula: its page loads KaTeX's stylesheet */
       draft: data.draft === true,
@@ -738,20 +743,38 @@ function renderPage(page) {
   const built = cache && page.post && !DEMO
     ? cache.page(globalKey, page.post, posts[page.index + 1], posts[page.index - 1], render)
     : render();
-  return { path: page.path, ctx, cached: built, html: built.html, extra: words(built.scripts), deferred: words(built.lazy), fonts: built.fonts };
+  return { path: page.path, ctx, cached: built, rerender: built.html === undefined ? render : null, html: built.html, extra: words(built.scripts), deferred: words(built.lazy), fonts: built.fonts };
 }
 
 const linkedPages = new Set();
 async function writePage(r) {
-  let html = r.html;
-  /* the Chinese font; the admin and decoy pages allow no inline style */
-  if (r.fonts) {
-    const faces = await fonts.faces(r, r.ctx.asset);
-    if (faces) html = html.replace('</head>', () => `${faces}\n</head>`);
-  }
   const out = r.path.endsWith('/') ? path.join(OUT, r.path, 'index.html') : path.join(OUT, r.path);
   mkdirSync(path.dirname(out), { recursive: true });
-  if (cache && r.cached.key && !duplicates.has(out) && !existsSync(out) && cache.reuse(out, Buffer.from(html), true)) {
+  const entry = r.cached;
+  const reusable = cache && entry.key && !duplicates.has(out) && !existsSync(out);
+  // Compact cache entries carry no template HTML. Verify the actual prior
+  // release (which may be a rollback) before linking any of its files.
+  if (r.rerender && reusable && fontKey && entry.fontKey === fontKey &&
+      await fonts.restore(entry.cuts) && cache.reuse(out, null, true, entry.finalHash)) {
+    return send([path.relative(OUT, out), null]);
+  }
+  let html = r.rerender ? r.rerender().html : r.html;
+  const cuts = [];
+  /* the Chinese font; the admin and decoy pages allow no inline style */
+  if (r.fonts) {
+    const faces = await fonts.faces(r, worker ? rel => {
+      cuts.push(rel);
+      return r.ctx.asset(rel);
+    } : r.ctx.asset);
+    if (faces) html = html.replace('</head>', () => `${faces}\n</head>`);
+  }
+  if (worker && entry.key && fontKey) {
+    entry.fontKey = fontKey;
+    entry.cuts = cuts;
+    entry.finalHash = createHash('sha256').update(html).digest('hex');
+    delete entry.html;
+  }
+  if (reusable && cache.reuse(out, Buffer.from(html), true)) {
     if (worker) return send([path.relative(OUT, out), null]);
     linkedPages.add(out);
     return;
@@ -875,7 +898,7 @@ async function precompress(dir) {
 
 const t0 = Date.now();
 const cache = publishing && !DEV && !PREVIEW && !process.env.SITE_FULL_BUILD ? await incremental({
-  root, out: OUT, previous: process.env.SITE_PREVIOUS,
+  root, out: OUT, compact: worker, previous: process.env.SITE_PREVIOUS,
   dependencies: [
     ...['build.mjs', 'highlight.mjs', 'incremental.mjs', 'fonts.mjs'].map(name => path.join(root, 'scripts', name)),
     path.join(root, 'src/scripts/weekly.mjs'),
@@ -912,14 +935,16 @@ if (worker) {
     posts: posts.map(p => ({
       slug: p.slug, url: encodeURI(p.slug), date: ymd(p.date), modified: ymd(p.updated || p.date),
       series: p.series, tags: p.tags, aliases: p.aliases.filter(a => /^[\p{L}\p{N}][\p{L}\p{N}_.-]*$/u.test(a)),
-      redirectable: /^[\p{L}\p{N}][\p{L}\p{N}_.-]{0,119}$/u.test(p.slug) && !p.slug.includes('..'), draft: p.draft, text: p.text,
+      redirectable: /^[\p{L}\p{N}][\p{L}\p{N}_.-]{0,119}$/u.test(p.slug) && !p.slug.includes('..'), draft: p.draft, text: p.text, stats: p.stats,
     })),
   });
   const plan = await receive();
   const groups = plan.groups.map(g => g.map(i => posts[i]));
   plan.articles.forEach(([minutes, words, related, group], i) => {
     const p = posts[i];
+    cache?.stats(p.file, minutes, words);
     delete p.text;
+    delete p.stats;
     Object.assign(p, { minutes, words, related: related.map(j => posts[j]), seriesPosts: groups[group] || null });
   });
   ({ weeklyCount, archiveCount } = plan);
@@ -993,7 +1018,7 @@ for (const page of pages) {
 }
 const rendered = pages.map(renderPage);
 if (publishing) console.log('生成页面和字体');
-await fonts.plan(rendered.filter((r) => r.fonts));
+const fontKey = await fonts.plan(rendered.filter((r) => r.fonts));
 for (const r of rendered) await writePage(r);
 await media.copyNeeded();
 

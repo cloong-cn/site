@@ -5,8 +5,8 @@ import { linkSync, unlinkSync, readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 
-export async function incremental({ root, out, previous, dependencies }) {
-  const cache = path.join(process.env.SITE_CACHE_DIR || path.join(root, '.cache'), 'articles.json');
+export async function incremental({ root, out, previous, compact = false, dependencies }) {
+  const cache = path.join(process.env.SITE_CACHE_DIR || path.join(root, '.cache'), compact ? 'articles-rust.json' : 'articles.json');
   const hash = createHash('sha256').update(process.version);
   for (const file of dependencies) hash.update(await readFile(file));
   const version = hash.digest('hex');
@@ -20,7 +20,25 @@ export async function incremental({ root, out, previous, dependencies }) {
   let hits = 0, reused = 0, pages = 0;
   const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
   return {
-    article(file, body, render) {
+    // A missing body is intentional only for the exact source hashes we advertised.
+    sources() {
+      const known = Object.create(null);
+      for (const [file, entry] of Object.entries(last)) {
+        if (entry?.sourceKey && typeof entry.html === 'string' && Array.isArray(entry.notes)
+          && typeof entry.summary === 'string' && entry.stats?.length === 2) known[file] = entry.sourceKey;
+      }
+      return known;
+    },
+    stats(file, minutes, words) {
+      entries[file].stats = [minutes, words];
+    },
+    article(file, body, render, sourceKey) {
+      if (body === undefined) {
+        const old = last[file];
+        if (!sourceKey || old?.sourceKey !== sourceKey) throw new Error('Missing cached article: ' + file);
+        hits++;
+        return entries[file] = { ...old, page: undefined };
+      }
       const key = createHash('sha256').update(body).digest('hex');
       const old = last[file];
       if (old?.key === key && typeof old.html === 'string' && Array.isArray(old.notes)) {
@@ -41,18 +59,21 @@ export async function incremental({ root, out, previous, dependencies }) {
         seriesKeys.get(seriesPosts)]);
       const entry = entries[post.file];
       const old = last[post.file]?.page;
-      if (old?.key === key && typeof old.html === 'string') {
+      if (old?.key === key && (typeof old.html === 'string' ||
+        (compact && old.glyphs && old.finalHash && Array.isArray(old.cuts)))) {
         pages++;
         return entry.page = old;
       }
       return entry.page = { key, ...render() };
     },
-    reuse(file, bytes, includePage = false) {
+    reuse(file, bytes, includePage = false, expectedHash) {
       if (!previous) return false;
       const source = path.join(previous, path.relative(out, file));
       const created = [];
       try {
-        if (!bytes.equals(readFileSync(source))) return false;
+        const previousBytes = readFileSync(source);
+        if (expectedHash ? createHash('sha256').update(previousBytes).digest('hex') !== expectedHash
+          : !bytes.equals(previousBytes)) return false;
         // Link only into a new directory. Never write through a link on fallback.
         for (const suffix of includePage ? ['', '.gz', '.br'] : ['.gz', '.br']) {
           linkSync(source + suffix, file + suffix);
