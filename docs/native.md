@@ -28,7 +28,7 @@ bash native/native-bundle.sh
 
 工作流 `.github/workflows/native.yml` 为 amd64 与 arm64 分别构建，在隔离的 SQLite 和 PostgreSQL 15 上用真实 HTTP 请求进行测试。分支和 PR 只检查，进入 main 后才发布版本标签并更新 main 镜像。测试脚本会创建、更新和撤下文章，请勿给它传线上数据库。GitHub 上私有包需要有读取权限的账号登录 ghcr.io。
 
-仅构建示例静态站、执行 SQLite 集成测试及性能测试可以运行以下命令。输出目录必须是新路径，前端打包会重建自己的输出目录。
+仅构建示例静态站、执行 SQLite 集成测试及性能测试可以运行以下命令。原生 `build` 命令必须设置 `BLOG_ORIGIN`，后台发布从 `site.origin` 读取域名。输出目录必须是新路径，前端打包会重建自己的输出目录。
 
 ```sh
 cargo build --release --locked --manifest-path native/Cargo.toml
@@ -197,7 +197,7 @@ sudo -u blog python3 -I /usr/local/lib/blog/sqlite_backup.py restore "$snapshot"
 
 ## 和原版对照
 
-使用同一个正式域名和同一份内容分别构建。以下命令接续上面的本地测试，使用新的临时目录。对照脚本检查 HTML 文件集合、标题、描述、canonical、结构化数据类型、旧二三级标题锚点、站点地图日期和 RSS 链接、GUID、分类。它不会比较所有正文、像素布局或真实搜索引擎收录情况。
+使用同一个正式域名和同一份内容分别构建。以下命令接续上面的本地测试，使用新的临时目录。对照脚本检查最近文章的日期、阅读时长标记和箭头、robots.txt 规则、分享卡片字段、HTML 文件集合、标题、描述、canonical、结构化数据类型、旧二三级标题锚点、站点地图日期和 RSS 链接、GUID、分类。它不会比较所有正文、像素布局或真实搜索引擎收录情况。
 
 ```sh
 SITE_BUILD_ENGINE=node BLOG_ORIGIN=https://example.org OUT_DIR="$work/legacy" node scripts/build.mjs

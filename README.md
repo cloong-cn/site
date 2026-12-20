@@ -16,7 +16,7 @@
 - **[AI 周报](docs/weekly.md)**　独立系列页按文章日期倒序展示，每周一组。可本地编写、由定时任务通过 HTTPS 创建和更新草稿，或从 Gmail 导入，审核后手动发布。后台「直推」可管理各来源的令牌和查看推送记录。
 - **可选后台**　支持 Markdown 即时渲染、源码编辑、分栏预览、自动保存、定时发布、历史版本、回收站、图片库和评论审核。可查看发布进度和排队顺序。相邻的文章发布任务可以合并构建，成功后才切换线上页面。
 
-构建默认优先使用 Rust，失败时自动回退到 Node.js。可设置 `SITE_BUILD_ENGINE=node` 直接使用备用引擎。详见[构建与回退说明](docs/engines.md)。
+全 Rust 镜像使用原生渲染器。下文的 Java Compose 和 npm 源码构建默认使用 Rust 与 Node.js 混合引擎，失败时自动回退到 Node.js。可设置 `SITE_BUILD_ENGINE=node` 直接使用备用引擎。详见[构建与回退说明](docs/engines.md)。
 
 ## 选择部署方式
 
@@ -32,7 +32,7 @@
 
 ## Docker 一键部署
 
-适合新站。默认配置会启动 Caddy 和独立的 PostgreSQL 16。**已有 Nginx、文章或评论的服务器，请先看[旧站说明](#已有-nginx-和-postgresql)。**
+本节使用 Java 镜像（`site:java`）。全 Rust 部署请参阅[原生版部署指南](docs/native.md)。默认配置会启动 Caddy 和独立的 PostgreSQL 16。**已有 Nginx、文章或评论的服务器，请先看[旧站说明](#已有-nginx-和-postgresql)。**
 
 ### 首次安装
 
@@ -113,16 +113,16 @@ npm run dev
 
 ## 纯静态部署
 
-1. 在 [content/site.json](content/site.json) 填写名字、介绍、链接、作品和近况，在 [site.config.mjs](site.config.mjs) 设置 `url` 和 `here`。例如 `url: 'https://example.com'`，末尾不加斜杠。
+1. 在 [content/site.json](content/site.json) 填写名字、介绍、链接、作品和近况，在 [site.config.mjs](site.config.mjs) 设置 `here`。生产构建必须设置 `BLOG_ORIGIN` 或在配置中填写 `url`。下方示例域名请替换为自己的站点根地址。
 2. 替换 [src/public/](src/public/) 下的站点图标、分享图和示例素材。将自己的文章放进 [content/blog/](content/blog/)，删除不需要的示例文章。
 3. 在项目根目录运行以下命令，检查正式页面。
 
 ```bash
-npm run build:static
+BLOG_ORIGIN=https://example.com npm run build:static
 npm run preview
 ```
 
-将 **`dist/` 里的内容**部署到域名根目录。使用托管平台自动构建时，安装命令填 `npm install`，构建命令填 `npm run build:static`，发布目录填 `dist`。资源路径以 `/` 开头，默认需要根路径托管。
+将 **`dist/` 里的内容**部署到域名根目录。使用托管平台自动构建时，在平台的环境变量中设置 `BLOG_ORIGIN`。安装命令填 `npm install`，构建命令填 `npm run build:static`，发布目录填 `dist`。资源路径以 `/` 开头，默认需要根路径托管。
 
 纯静态构建排除草稿、后台页面和评论功能。线上只需要静态文件服务。更新文章后重新构建并发布即可。
 

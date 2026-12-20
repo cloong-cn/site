@@ -37,7 +37,7 @@
   function apply(t) {
     html.setAttribute('data-theme', t);
     var meta = document.querySelector('meta[name="theme-color"]');
-    if (meta) meta.setAttribute('content', t === 'light' ? '#ffffff' : '#000000');
+    if (meta) meta.setAttribute('content', t === 'light' ? '#ffffff' : '#060b14');
     label(t);
     document.dispatchEvent(new CustomEvent('site:theme', { detail: { theme: t } }));
   }

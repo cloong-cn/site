@@ -7,7 +7,10 @@
   display: flex; flex-direction: column; justify-content: center;
   padding-top: var(--topbar); padding-bottom: clamp(100px, 12svh, 144px);
 }
-.hero-scene { position: absolute; inset: 0; background: var(--surface); }
+.hero-scene {
+  position: absolute; inset: 0; background-color: var(--surface);
+  background-image: radial-gradient(ellipse at 78% 38%, color-mix(in srgb, var(--link) 16%, transparent), transparent 64%);
+}
 .hero-canvas { display: block; width: 100%; height: 100%; }
 .hero-role { font-size: clamp(14px, 1.35vw, 18px); font-weight: 500; color: var(--text-2); }
 .hero-name {

@@ -84,7 +84,13 @@
       button.type = 'button';
       button.textContent = label;
       button.disabled = target < 0 || target >= found.length;
-      button.onclick = function () { showMatches(found, target); input.focus(); open(false); };
+      button.onclick = function () {
+        open(false);
+        showMatches(found, target);
+        var first = matches.querySelector('.post-row a');
+        first.focus({ preventScroll: true });
+        first.scrollIntoView({ block: 'center' });
+      };
       nav.appendChild(button);
     }
     move('上一页', offset - size);

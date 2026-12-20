@@ -3,7 +3,7 @@ import { esc } from './util.mjs';
 
 // Runs before first paint: picks the theme (manual choice if still valid, else the visitor's local time)
 // and the side of the navigation, so the page never flashes the wrong colours.
-const boot = (side) => `(function(){var d=document.documentElement,t=null;d.classList.add('js');d.setAttribute('data-nav-side','${side}');try{var o=JSON.parse(localStorage.getItem('theme-override')||'null');if(o&&o.exp>Date.now())t=o.t;var s=localStorage.getItem('nav-side');if(s==='left'||s==='right')d.setAttribute('data-nav-side',s)}catch(e){}if(t!=='light'&&t!=='dark'){var n=new Date(),h=n.getHours()+n.getMinutes()/60;t=Math.sin(Math.PI*(h-6)/12)>0.1?'light':'dark'}d.setAttribute('data-theme',t);var m=document.querySelector('meta[name="theme-color"]');if(m)m.setAttribute('content',t==='light'?'#ffffff':'#000000')})();`;
+const boot = (side) => `(function(){var d=document.documentElement,t=null;d.classList.add('js');d.setAttribute('data-nav-side','${side}');try{var o=JSON.parse(localStorage.getItem('theme-override')||'null');if(o&&o.exp>Date.now())t=o.t;var s=localStorage.getItem('nav-side');if(s==='left'||s==='right')d.setAttribute('data-nav-side',s)}catch(e){}if(t!=='light'&&t!=='dark'){var n=new Date(),h=n.getHours()+n.getMinutes()/60;t=Math.sin(Math.PI*(h-6)/12)>0.1?'light':'dark'}d.setAttribute('data-theme',t);var m=document.querySelector('meta[name="theme-color"]');if(m)m.setAttribute('content',t==='light'?'#ffffff':'#060b14')})();`;
 
 // Apple devices are marked so they draw the text in their own system font (see html.apple in base.css)
 // and skip the Inter download; everyone else gets Inter, preloaded.
@@ -35,7 +35,7 @@ export function layout(cfg, ctx, page) {
 <head>
 <meta charset="utf-8">
 ${csp}<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#000000">
+<meta name="theme-color" content="#060b14">
 <meta name="color-scheme" content="dark light">
 <script>${inline}</script>
 <title>${esc(title)}</title>
@@ -51,6 +51,9 @@ ${csp}<meta name="viewport" content="width=device-width, initial-scale=1, viewpo
 <meta property="og:image:height" content="630">
 <meta property="og:locale" content="${esc(String(cfg.lang || 'zh-CN').replace('-', '_'))}">
 <meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="${esc(title)}">
+<meta name="twitter:description" content="${esc(desc)}">
+<meta name="twitter:image" content="${esc(og)}">
 <link rel="icon" href="${ctx.href('/favicon.svg')}" type="image/svg+xml">
 <link rel="apple-touch-icon" href="${ctx.href('/apple-touch-icon.png')}">
 <link rel="alternate" type="application/rss+xml" title="${esc(cfg.name)}" href="${ctx.href('/rss.xml')}">

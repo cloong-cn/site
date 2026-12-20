@@ -68,6 +68,10 @@ fn copy(from: &Path, to: &Path, origin: &str) -> Result<()> {
                 .replace(
                     "property=\"og:image\" content=\"/",
                     &format!("property=\"og:image\" content=\"{origin}/"),
+                )
+                .replace(
+                    "name=\"twitter:image\" content=\"/",
+                    &format!("name=\"twitter:image\" content=\"{origin}/"),
                 );
             put(&target, &html)?;
         } else if e.file_type()?.is_file() && e.file_name() != "frontend.json" {
@@ -166,6 +170,35 @@ fn series(v: &V) -> &str {
 fn issue(v: &V) -> bool {
     series(v) == "AI 周报"
 }
+// Use the same Chinese/Latin reading rates as the hybrid engine. Keep
+// code and image descriptions out of the automatic summary and word count.
+fn reading_info(body: &str) -> ((usize, usize), String) {
+    use pulldown_cmark::{Event, Tag, TagEnd};
+    let mut plain = String::new();
+    let mut skip = false;
+    for event in Parser::new(body) {
+        match event {
+            Event::Start(Tag::CodeBlock(_) | Tag::Image { .. }) => skip = true,
+            Event::End(TagEnd::CodeBlock | TagEnd::Image) => skip = false,
+            Event::Text(t) if !skip => plain.push_str(&t),
+            Event::SoftBreak | Event::HardBreak | Event::Code(_) => plain.push(' '),
+            Event::End(TagEnd::Paragraph | TagEnd::Heading(_) | TagEnd::Item) => plain.push('\n'),
+            _ => {}
+        }
+    }
+    let summary = plain.lines().map(str::trim).find(|s| !s.is_empty()).unwrap_or("");
+    let mut summary = summary.split_whitespace().collect::<Vec<_>>().join(" ");
+    if summary.chars().count() > 120 {
+        summary = summary.chars().take(118).collect();
+        summary.push('…');
+    }
+    (content::stats(&plain), summary)
+}
+
+fn reading_minutes(p: &V) -> u64 {
+    p["stats"][0].as_u64().unwrap_or(1)
+}
+
 fn markdown(v: &V, parts: &V) -> (String, String) {
     let src = text(v, "body");
     let norm = if issue(v) {
@@ -212,7 +245,7 @@ fn markdown(v: &V, parts: &V) -> (String, String) {
     let orbit = if count >= 2 {
         fill(
             text(parts, "orbit"),
-            json!({"ITEMS":links.join(""),"MINUTES":(norm.chars().count()/400+1).to_string(),"COUNT":count.to_string(),"PADDED":format!("{count:02}")}),
+            json!({"ITEMS":links.join(""),"MINUTES":reading_minutes(v).to_string(),"COUNT":count.to_string(),"PADDED":format!("{count:02}")}),
         )
     } else {
         String::new()
@@ -418,9 +451,7 @@ impl Site<'_> {
                 )
             })
             .collect::<String>();
-        let words = p["words"]
-            .as_u64()
-            .unwrap_or_else(|| text(p, "body").chars().count() as u64);
+        let words = &p["stats"][1];
         let back = if issue(p) {
             "/blog/series/ai-weekly/"
         } else {
@@ -434,7 +465,7 @@ impl Site<'_> {
             self.asset("site-share.js"),
             self.asset("site-comments.js"),
             field(self.site, "name"),
-            (words / 400).max(1),
+            reading_minutes(p),
             text(&self.parts, "share")
         );
         self.page(
@@ -796,19 +827,16 @@ pub fn build(
         );
         NaiveDate::parse_from_str(text(p, "date"), "%Y-%m-%d")?;
         if !p["tags"].is_array() {
-            p["tags"] = json!([])
+            let tag = text(p, "tags");
+            p["tags"] = if tag.is_empty() { json!([]) } else { json!([tag]) };
         }
         p["tags"].as_array_mut().unwrap().retain(V::is_string);
         p["series"] = json!(series(p));
         p["updated"] = json!(modified(p));
-        if p["description"].is_null() || text(p, "description").is_empty() {
-            p["description"] = json!(text(p, "body")
-                .split_whitespace()
-                .collect::<Vec<_>>()
-                .join(" ")
-                .chars()
-                .take(145)
-                .collect::<String>())
+        let (stats, summary) = reading_info(text(p, "body"));
+        p["stats"] = json!(stats);
+        if text(p, "description").is_empty() {
+            p["description"] = json!(summary);
         }
         media(root, &media_dir, p, &mut seen)?;
     }
@@ -915,10 +943,7 @@ pub fn build(
         let mut refs = json!({});
         for &target in &outgoing[i] {
             let dest = &all[target];
-            let words = dest["words"]
-                .as_u64()
-                .unwrap_or_else(|| text(dest, "body").chars().count() as u64);
-            refs[text(dest, "slug")] = json!({"t":dest["title"],"s":dest["description"],"g":dest["tags"],"d":dest["date"],"m":words.div_ceil(400).max(1)});
+            refs[text(dest, "slug")] = json!({"t":dest["title"],"s":dest["description"],"g":dest["tags"],"d":dest["date"],"m":reading_minutes(dest)});
         }
         if !outgoing[i].is_empty() {
             extra += &format!(
@@ -1067,6 +1092,9 @@ pub fn build(
     Ok(())
 }
 pub fn cli() -> Result<()> {
+    let origin = std::env::var("BLOG_ORIGIN").context("生产构建需要设置 BLOG_ORIGIN")?;
+    let origin = origin.trim_end_matches('/');
+    ensure!(!origin.is_empty(), "生产构建需要设置 BLOG_ORIGIN");
     let var = |k: &str, d: &str| PathBuf::from(std::env::var(k).unwrap_or_else(|_| d.into()));
     let input = var("CONTENT_DIR", "content");
     let out = var("OUT_DIR", "dist-native");
@@ -1104,7 +1132,7 @@ pub fn cli() -> Result<()> {
     build(
         &front,
         &out,
-        &std::env::var("BLOG_ORIGIN").unwrap_or_else(|_| "http://localhost".into()),
+        origin,
         &site,
         &mut all,
         &albums,
@@ -1128,12 +1156,14 @@ fn blog_index(site: &Site, notes: &[&V], issues: bool) -> String {
             r#"<canvas data-live="night" aria-hidden="true"></canvas>"#.into()
         };
         feature = format!(
-            r#"<a class="feature" href="/blog/{}/"><div class="feature-media">{image}</div><p class="feature-meta">推荐阅读 · <time>{}</time></p><h2 class="feature-title">{}</h2><p class="feature-desc">{}</p><p class="feature-foot">阅读全文 →</p></a>"#,
+            r#"<a class="feature" href="/blog/{}/"><div class="feature-media">{image}</div><p class="feature-meta">推荐阅读 · {minutes} 分钟<time datetime="{date}">{date}</time></p><h2 class="feature-title">{}</h2><p class="feature-desc">{}</p><p class="feature-foot">阅读全文 →</p></a>"#,
             field(p, "slug"),
-            field(p, "date"),
             field(p, "title"),
-            field(p, "description")
+            field(p, "description"),
+            date = field(p, "date"),
+            minutes = reading_minutes(p),
         );
+        let year = format!("{}-", Utc::now().year());
         for row in notes {
             let mut labels = vec![];
             for t in std::iter::once("").chain(items(row, "tags").filter_map(V::as_str)) {
@@ -1163,14 +1193,17 @@ fn blog_index(site: &Site, notes: &[&V], issues: bool) -> String {
             if labels.is_empty() {
                 continue;
             }
+            let date = field(row, "date");
             rows += &format!(
-                r#"<li data-topics="{}"{}><a class="row" href="/blog/{}/"><h3 class="row-title">{}</h3><span class="row-meta"><span class="row-tag">{}</span><time>{}</time></span></a></li>"#,
+                r#"<li data-topics="{}"{}><a class="row" href="/blog/{}/"><h3 class="row-title">{}</h3><span class="row-meta"><span class="row-tag">{}</span><span>{} 分钟</span><time datetime="{date}">{}</time></span>{}</a></li>"#,
                 esc(&json!(labels).to_string()),
                 if labels.contains(&"") { "" } else { " hidden" },
                 field(row, "slug"),
                 field(row, "title"),
                 esc(row["tags"][0].as_str().unwrap_or("")),
-                field(row, "date")
+                reading_minutes(row),
+                date.strip_prefix(&year).unwrap_or(&date),
+                text(&site.parts, "external"),
             )
         }
     }
@@ -1317,6 +1350,15 @@ fn wiki(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn summary_and_minutes_use_visible_prose() {
+        let body = format!("![图](img.jpg)\n\n{}\n\n```\n{}\n```", "文".repeat(600), "code ".repeat(400));
+        let (stats, summary) = reading_info(&body);
+        assert_eq!(stats, (2, 600));
+        assert_eq!(summary, format!("{}…", "文".repeat(118)));
+        assert_eq!(reading_info(&"word ".repeat(440)).0, (2, 440));
+    }
+
     #[test]
     fn trusted_placeholders_are_only_substituted_once() {
         let out = fill(

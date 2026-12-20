@@ -28,6 +28,11 @@ def exercise(page, base):
     rows = page.locator('.post-list .row:visible')
     titles = rows.locator('h3').all_text_contents()
     assert titles and not rows.locator('picture').count()
+    for row in rows.all():
+        meta = row.locator('.row-meta').bounding_box()
+        date = row.locator('time[datetime]').bounding_box()
+        assert abs(date['x'] + date['width'] - meta['x'] - meta['width']) < 1
+        assert row.locator('svg').bounding_box()['x'] > date['x'] + date['width']
     for link in page.locator('[data-topic]').all():
         link.click()
         tag = link.get_attribute('data-topic')

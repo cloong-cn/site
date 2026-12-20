@@ -63,6 +63,8 @@ if (args.has('--static')) {
   cfg.comments = { enabled: false };
 }
 cfg.url = String(cfg.url || '').replace(/\/+$/, '');
+if (!cfg.url && !DEV && !PREVIEW && !args.has('--frontend-only'))
+  throw new Error('生产构建需要设置 BLOG_ORIGIN 或 site.config.mjs 的 url，例如 https://example.org');
 if (cfg.url) {
   const origin = new URL(cfg.url);
   if (!['http:', 'https:'].includes(origin.protocol) || origin.username || origin.password ||
@@ -863,7 +865,6 @@ async function checks(posts) {
       } else if (Array.isArray(v)) v.forEach((x, i) => walk(x, `${at}[${i}]`));
       else if (v && typeof v === 'object') for (const k of Object.keys(v)) if (k !== 'media') walk(v[k], at ? `${at}.${k}` : k);
     })(cfg, '');
-    if (!cfg.url) notes.push('site.config.mjs 的 url（正式域名）还空着：RSS、sitemap 和分享卡片里的地址现在是相对地址');
     if (holes.length) notes.push(`content/site.json 或 site.config.mjs 里还有 ${holes.length} 处占位内容：${holes.slice(0, 8).join('、')}${holes.length > 8 ? ' ……' : ''}`);
     const og = path.join(pub, 'og.jpg');
     if (existsSync(og) && hash(await readFile(og)).slice(0, 10) === SAMPLE_OG.slice(0, 10)) notes.push('src/public/og.jpg（分享到微信、X 时的预览图）还是示例图，上面写着 Your Name');
@@ -1043,7 +1044,7 @@ await media.copyNeeded();
 
 await put(path.join(OUT, 'rss.xml'), rss(posts.filter((p) => !p.draft)));
 if (!worker) await put(path.join(OUT, 'sitemap.xml'), sitemap(posts.filter((p) => !p.draft)));
-if (!worker) await put(path.join(OUT, 'robots.txt'), `User-agent: *\nAllow: /\nDisallow: /admin/\n\nSitemap: ${cfg.url}/sitemap.xml\n`);
+if (!worker) await put(path.join(OUT, 'robots.txt'), `User-agent: *\nAllow: /\nDisallow: /admin/\nDisallow: /_admin/\nDisallow: /_trap/\nSitemap: ${cfg.url}/sitemap.xml\n`);
 
 await checks(posts);
 if (publishing) console.log('压缩站点文件');
