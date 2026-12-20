@@ -104,6 +104,22 @@ export async function createFonts({ root, out, log }) {
   const face = (weight, url, range) => `@font-face{font-family:"${FAMILY}";font-weight:${weight};font-display:swap;src:url(${url}) format("woff2");unicode-range:${range}}`;
 
   return {
+    // Update page frequencies for a single render. Crossing the sharing
+    // threshold changes CSS on other pages and requires the regular planner.
+    revise(state, old, page) {
+      const glyphs = page.glyphs = charsOf(page.html, page.extra);
+      for (const kind of ['all', 'heavy']) {
+        const counts = state[kind];
+        const subset = () => new Set(Object.keys(counts).filter(c => counts[c] >= state.least));
+        const before = subset();
+        for (const c of old[kind]) counts[c]--;
+        for (const c of glyphs[kind]) counts[c] = (counts[c] || 0) + 1;
+        shared[kind] = subset();
+        if (before.size !== shared[kind].size || [...before].some(c => !shared[kind].has(c))) return false;
+        old[kind] = [...glyphs[kind]].join('');
+      }
+      return true;
+    },
     // Only reuse final pages when both shared subsets are identical. The
     // per-page subsets are covered by the renderer's page dependency key.
     async restore(cuts) {
@@ -133,6 +149,7 @@ export async function createFonts({ root, out, log }) {
         for (const kind of ['all', 'heavy']) for (const ch of c[kind]) count[kind].set(ch, (count[kind].get(ch) || 0) + 1);
       }
       const least = Math.max(2, Math.ceil(pages.length * SHARE));
+      this.counts = { least, all: Object.fromEntries(count.all), heavy: Object.fromEntries(count.heavy) };
       const pick = (m) => new Set([...m].filter(([, n]) => n >= least).map(([ch]) => ch));
       shared = { all: pick(count.all), heavy: pick(count.heavy) };
       return createHash('sha256').update([...shared.all].sort().join('')).update('|')

@@ -33,13 +33,24 @@ with tempfile.TemporaryDirectory() as tmp:
     stat = source.stat()
     source.write_text(source.read_text().replace('内容 A', '内容 B'))
     os.utime(source, ns=(stat.st_atime_ns, stat.st_mtime_ns))
-    second = run(root, 'second', first, engine='rust')
+    second = run(root, 'second', first, engine='rust', expect_local=True)
     reference = run(root, 'reference', full=True)
     compare(second, reference)
     assert (first / 'blog/p1/index.html').samefile(second / 'blog/p1/index.html')
     assert not (first / 'blog/p0/index.html').samefile(second / 'blog/p0/index.html')
 
-    # Cache describes the second release, but the live symlink rolled back.
+    # Rotate between articles and add/remove a unique glyph. The feed and
+    # referenced font set must match a clean release on every step.
+    other = blog / 'p7.md'
+    text = other.read_text()
+    other.write_text(text + '\n\n龘')
+    extra = run(root, 'new-cut', second, engine='rust', expect_local=True)
+    compare(extra, run(root, 'new-reference', full=True))
+    other.write_text(text)
+    restored = run(root, 'restore-cut', extra, engine='rust', expect_local=True)
+    compare(restored, reference)
+
+    # Cache describes a later release, but the live symlink rolled back.
     rollback = run(root, 'rollback', first, engine='rust')
     compare(rollback, reference)
     assert original == hashes(first)
@@ -57,4 +68,11 @@ with tempfile.TemporaryDirectory() as tmp:
     changed = run(root, 'fonts', repaired, engine='rust')
     compare(changed, run(root, 'fresh', full=True))
     assert (changed / 'blog/p11/index.html').read_bytes() != (repaired / 'blog/p11/index.html').read_bytes()
+    # A new wiki link changes another page. A title edit changes the archive.
+    source.write_text(source.read_text() + '\n\n[[p11]]')
+    linked = run(root, 'linked', changed, engine='rust', expect_local=False)
+    compare(linked, run(root, 'fresh-links', full=True))
+    other.write_text(other.read_text().replace('title: 文章 7', 'title: 标题变更'))
+    renamed = run(root, 'new-title', linked, engine='rust', expect_local=False)
+    compare(renamed, run(root, 'fresh-title', full=True))
     print('Source hashes, rollback, missing sidecars and shared fonts OK')

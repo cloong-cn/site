@@ -14,13 +14,15 @@ def hashes(root):
     return {str(p.relative_to(root)): hashlib.sha256(p.read_bytes()).digest()
             for p in root.rglob('*') if p.is_file()}
 
-def run(root, name, previous=None, full=False, engine="node"):
+def run(root, name, previous=None, full=False, engine="node", expect_local=None):
     env = dict(os.environ, CONTENT_DIR=str(root), OUT_DIR=str(root / name), GALLERY_DIR=str(root / 'empty'),
                BLOG_ORIGIN='https://example.org', SOURCE_DATE_EPOCH='1790812800', SITE_PUBLISH='1', SITE_PREVIOUS=str(previous or ''),
                SITE_FULL_BUILD='1' if full else '', SITE_CACHE_DIR=str(root / ('private-' + engine)))
     command = ['engine/target/release/site-build'] if engine == 'rust' else ['node', 'scripts/build.mjs']
     result = subprocess.check_output(command, env=env, text=True)
-    print(name, *[line for line in result.splitlines() if line.startswith(('复用', 'built'))], flush=True)
+    if expect_local is not None:
+        assert ('Rust single edit:' in result) == expect_local, (name, result[-300:])
+    print(name, *[line for line in result.splitlines() if line.startswith(('复用', 'built', 'Rust single edit:'))], flush=True)
     return root / name
 
 def generate(root, n):

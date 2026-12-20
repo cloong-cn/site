@@ -36,7 +36,7 @@ def build(root, name, mode, previous=None):
             raise RuntimeError(lines[-2000:])
         print(name, mode, f'{elapsed:.2f}s, peak RSS {peak/2**20:.1f} MiB', flush=True)
         for line in lines.splitlines():
-            if '复用 Markdown' in line or line.startswith(('Rust sources:', 'Rust built')):
+            if '复用 Markdown' in line or line.startswith(('Rust sources:', 'Rust built', 'Rust single edit')):
                 print(line, flush=True)
     return out
 
@@ -55,8 +55,8 @@ def compare(root, n):
         for name in order:
             previous[name] = build(root, name, mode, previous.get(name))
             cache = root / (name + '-cache')
-            size = sum(p.stat().st_size for p in cache.glob('articles*.json'))
-            print(f'{name} article cache {size/2**20:.1f} MiB', flush=True)
+            size = sum(p.stat().st_size for p in cache.glob('*.json'))
+            print(f'{name} build cache {size/2**20:.1f} MiB', flush=True)
         subprocess.run(['node', 'test/compare-output.mjs', previous['node'], previous['rust']], check=True)
 
 for size in map(int, sys.argv[1:] or [500, 1000, 5000]):

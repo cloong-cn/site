@@ -1,6 +1,7 @@
 // Run at the repository root. One long-lived JS renderer per build handles the
 // site-specific Markdown, assets, templates and font subsetting.
 mod content;
+mod edit;
 use flate2::{write::GzEncoder, Compression};
 use rayon::prelude::*;
 use serde_json::{json, Value};
@@ -176,9 +177,53 @@ fn run() -> Result<()> {
         fs::remove_dir_all(&out)?;
     }
     fs::create_dir_all(&out)?;
+    // Also reject a new subdirectory inside the previous release. The
+    // parallel verifier must never traverse its own staging directory.
+    if let Some(old) = previous.as_ref().and_then(|p| p.canonicalize().ok()) {
+        if out.canonicalize()?.starts_with(old) {
+            return Err("output overlaps previous release".into());
+        }
+    }
+    let snapshot = if publish
+        && !preview
+        && !dev
+        && env::var_os("SITE_FULL_BUILD")
+            .unwrap_or_default()
+            .is_empty()
+        && env::var("COMMENTS_DEMO").as_deref() != Ok("1")
+    {
+        edit::Snapshot::prepare(
+            path("SITE_CACHE_DIR", ".cache"),
+            &input,
+            &path("GALLERY_DIR", "content/gallery"),
+            &args,
+        )
+        .ok()
+    } else {
+        None
+    };
+    if let (Some(state), Some(old)) = (&snapshot, &previous) {
+        if state.attempt(old, &input, &out, &args).unwrap_or(false) {
+            println!(
+                "Rust single edit: article and RSS rebuilt in {} ms",
+                started.elapsed().as_millis()
+            );
+            return Ok(());
+        }
+        // A failed link or an invalid previous build can leave partial output.
+        // Never render over a hard link to an immutable release.
+        if fs::read_dir(&out)?.next().is_some() {
+            fs::remove_dir_all(&out)?;
+            fs::create_dir_all(&out)?;
+        }
+    }
     let mut child = Command::new("node")
         .arg("scripts/build.mjs")
         .arg("--render-worker")
+        .env(
+            "SITE_EDIT_SNAPSHOT",
+            if snapshot.is_some() { "1" } else { "0" },
+        )
         .args(&args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -186,6 +231,7 @@ fn run() -> Result<()> {
     let mut w = BufWriter::new(child.stdin.take().unwrap());
     let mut r = BufReader::new(child.stdout.take().unwrap());
     let mut linked = HashSet::new();
+    let mut snapshot_saved = false;
     let mut skip = HashSet::new();
     let blog = out.join("blog");
     // Custom public files can share article directories. In that case walk them too.
@@ -210,6 +256,10 @@ fn run() -> Result<()> {
         let mut count = 0;
         loop {
             let item = read(&mut r)?;
+            if item["snapshotSaved"] == true {
+                snapshot_saved = true;
+                break;
+            }
             if item.is_null() {
                 break;
             }
@@ -280,6 +330,11 @@ fn run() -> Result<()> {
                 compress(f, old.as_deref(), if publish { 5 } else { 11 }).map(usize::from)
             })
             .sum::<Result<usize>>()?;
+    if let Some(state) = snapshot.filter(|_| snapshot_saved) {
+        if let Err(e) = state.save(&out) {
+            eprintln!("Edit snapshot skipped: {e}");
+        }
+    }
     println!(
         "Rust built {pages} pages, {} precompressed, {reused} reused in {} ms",
         files.len() + skip.len(),

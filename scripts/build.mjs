@@ -6,7 +6,7 @@
 //   CONTENT_DIR=<that folder> (blog/*.md, site.json, albums.json)  MEDIA_DIR=/srv/blog/media (uploaded pictures, /media/…)
 import { createInterface } from 'node:readline';
 import { once } from 'node:events';
-import { readFile, writeFile, mkdir, rm, readdir, copyFile } from 'node:fs/promises';
+import { readFile, writeFile, mkdir, rm, readdir, copyFile, rename } from 'node:fs/promises';
 import { existsSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
@@ -389,12 +389,12 @@ async function* sources() {
   }
 }
 
-async function loadPosts() {
+async function loadPosts(sourceList = sources(), editing = false) {
   marked.setOptions({ gfm: true });
   marked.use({ renderer: { code: (t) => (/^(math|latex|katex)$/i.test(t.lang || '') ? `<div class="math-display">${tex(t.text, true)}</div>
 ` : codeBlock(t.text, t.lang)) }, extensions: [highlight, wikilink, footnoteDef, footnoteRef, mathBlock, mathInline] }); /* code coloured like Xcode, see highlight.mjs */
   const posts = [];
-  for await (const { file, data, body: source, sourceKey } of sources()) {
+  for await (const { file, data, body: source, sourceKey } of sourceList) {
     const body = source !== undefined && data.series === 'AI 周报' ? weeklyMarkdown(source) : source;
     if (data.draft === true && !DEV) continue;
     const slug = file.replace(/\.md$/, '').trim().replace(/\s+/g, '-');
@@ -414,6 +414,7 @@ async function loadPosts() {
       parsed.sourceKey = sourceKey;
       parsed.summary = firstPara.length > 120 ? firstPara.slice(0, 118) + '…' : firstPara;
     }
+    if (editing && (data.cover || parsed.notes.length || parsed.scrubbed || !localBody(parsed.html))) return [];
     linkNotes.push(...parsed.notes);
     if (parsed.scrubbed) scrubbedFiles.push(file);
     if (!date) console.warn(`  ! ${file}: missing or invalid "date" (use YYYY-MM-DD)`);
@@ -427,7 +428,7 @@ async function loadPosts() {
       tags: Array.isArray(data.tags) ? data.tags : data.tags ? [String(data.tags)] : [],
       description: data.description || parsed.summary || (firstPara.length > 120 ? firstPara.slice(0, 118) + '…' : firstPara),
       ...(worker ? { text, stats: body === undefined ? parsed.stats : undefined } : { minutes: readingMinutes(text), words: wordCount(text).total }),
-      html: embedAlbums(await media.rewrite(parsed.html, info), slug),
+      html: editing ? parsed.html : embedAlbums(await media.rewrite(parsed.html, info), slug),
       math: parsed.math, /* this article has a formula: its page loads KaTeX's stylesheet */
       draft: data.draft === true,
       pinned: data.pinned === true, /* shown in the big card on the blog's front page */
@@ -768,9 +769,9 @@ async function writePage(r) {
     } : r.ctx.asset);
     if (faces) html = html.replace('</head>', () => `${faces}\n</head>`);
   }
+  if (snapshotEnabled || (worker && entry.key && fontKey)) entry.cuts = cuts;
   if (worker && entry.key && fontKey) {
     entry.fontKey = fontKey;
-    entry.cuts = cuts;
     entry.finalHash = createHash('sha256').update(html).digest('hex');
     delete entry.html;
   }
@@ -897,7 +898,9 @@ async function precompress(dir) {
 /* ------------------------------------------------------------------- main */
 
 const t0 = Date.now();
-const cache = publishing && !DEV && !PREVIEW && !process.env.SITE_FULL_BUILD ? await incremental({
+const editing = worker && args.has('--edit-one');
+const snapshotEnabled = worker && process.env.SITE_EDIT_SNAPSHOT === '1';
+const cache = !editing && publishing && !DEV && !PREVIEW && !process.env.SITE_FULL_BUILD ? await incremental({
   root, out: OUT, compact: worker, previous: process.env.SITE_PREVIOUS,
   dependencies: [
     ...['build.mjs', 'highlight.mjs', 'incremental.mjs', 'fonts.mjs'].map(name => path.join(root, 'scripts', name)),
@@ -912,6 +915,14 @@ await mkdir(OUT, { recursive: true });
 
 const media = await createMedia({ root, out: OUT, log: (m) => console.log(m), mediaDir: MEDIA_DIR, galleryDir: GALLERY_DIR });
 const fonts = await createFonts({ root, out: OUT, log: (m) => console.log(m) });
+const snapshotFile = path.join(process.env.SITE_CACHE_DIR || path.join(root, '.cache'), 'edit.json');
+const contextKey = createHash('sha256').update(JSON.stringify([cfg, process.version, new Date().getFullYear(),
+  process.env.TZ, Intl.DateTimeFormat().resolvedOptions().timeZone])).digest('hex');
+if (editing) {
+  const result = await editOne(await receive());
+  await new Promise(resolve => process.stdout.write(JSON.stringify(result), resolve));
+  process.exit(0);
+}
 const albums = await loadAlbums({ dir: GALLERY_DIR, dataFile: path.join(CONTENT, 'albums.json'), media, dev: DEV, warn: (m) => albumNotes.push(m) });
 cfg.hasGallery = albums.length > 0;
 for (const a of albums) a.share = await media.shareImage(a.cover.src);
@@ -1030,5 +1041,83 @@ await checks(posts);
 if (publishing) console.log('压缩站点文件');
 const compressed = worker || DEV || PREVIEW ? 0 : await precompress(OUT);
 if (cache) await cache.save(!worker).catch(e => console.warn('文章缓存未写入', e.message));
-if (worker) await send(null);
+// A failed snapshot write must never bind stale renderer data to a new release.
+let snapshotSaved = false;
+if (snapshotEnabled) {
+  try {
+    await saveEditState();
+    snapshotSaved = true;
+  } catch (e) { console.warn('跳过单篇缓存', e.message); }
+}
+if (worker) await send(snapshotSaved ? { snapshotSaved } : null);
 else console.log(`built ${pages.length} pages, ${posts.length} posts${DEV ? ' (drafts included)' : ''}${compressed ? `, ${compressed} files precompressed` : ''} in ${Date.now() - t0} ms → ${path.relative(root, OUT) || '.'}/`);
+
+// The fast path only changes the article and feed. Media and internal links
+// can have side effects elsewhere (including reverse links and image files).
+function localBody(html) {
+  return !/<(?:img|video|picture|source|h1)\b|::gallery\[|[\uE000\uE001]|class="media /i.test(html);
+}
+
+async function writeEditState(state) {
+  const temp = snapshotFile + '.' + process.pid;
+  await mkdir(path.dirname(snapshotFile), { recursive: true });
+  await writeFile(temp, JSON.stringify(state), { mode: 0o600 });
+  await rename(temp, snapshotFile);
+}
+
+async function saveEditState() {
+  const refs = {};
+  const articles = new Map();
+  rendered.forEach((r, i) => {
+    for (const rel of r.cached.cuts || []) refs[rel] = (refs[rel] || 0) + 1;
+    if (pages[i].post) articles.set(pages[i].post, r.cached);
+  });
+  const index = new Map(posts.map((p, i) => [p, i]));
+  const projects = cfg.work?.projects || [];
+  const cards = posts.map(p => {
+    const entry = articles.get(p);
+    const card = { file: p.file, slug: p.slug, title: p.title, description: p.description,
+      date: p.date, tags: p.tags, minutes: p.minutes };
+    if (entry?.glyphs && !p.series && !p.share && !p.thumb && !p.links.size && !p.backlinks.length &&
+        localBody(p.html) && !projects.some(pr => pr.postHref?.split('#')[0] === '/blog/' + encodeURI(p.slug) + '/')) {
+      card.local = { related: p.related.map(q => index.get(q)), cuts: entry.cuts, glyphs: entry.glyphs };
+    }
+    return card;
+  });
+  await writeEditState({ contextKey, files, scriptText, hasGallery: cfg.hasGallery,
+    cards, feed: posts.slice(0, 30).map(p => p.html), refs, counts: fonts.counts,
+    enabled: !duplicates.size && !!fonts.counts });
+}
+
+async function editOne(source) {
+  const state = JSON.parse(await readFile(snapshotFile, 'utf8'));
+  if (!state.enabled || state.contextKey !== contextKey || !fonts.revise) return null;
+  const { cards, refs } = state;
+  const i = cards.findIndex(p => p.file === source.file);
+  const old = cards[i];
+  if (!old?.local) return null;
+  const [post] = await loadPosts([source], true);
+  if (!post || post.description !== old.description || readingMinutes(post.text) !== old.minutes) return null;
+  Object.assign(files, state.files);
+  Object.assign(scriptText, state.scriptText);
+  cfg.hasGallery = state.hasGallery;
+  const card = n => ({ ...cards[n], date: new Date(cards[n].date) });
+  Object.assign(post, { minutes: old.minutes, words: wordCount(post.text).total,
+    related: old.local.related.map(card), links: new Set(), backlinks: [], seriesPosts: null });
+  const r = renderPage({ path: '/blog/' + post.slug + '/',
+    render: ctx => postPage(cfg, ctx, post, cards[i + 1], cards[i - 1]) });
+  if (!fonts.revise(state.counts, old.local.glyphs, r)) return null;
+  const cuts = [];
+  const faces = await fonts.faces(r, rel => {
+    cuts.push(rel);
+    return r.ctx.asset(rel);
+  });
+  const html = faces ? r.html.replace('</head>', () => faces + '\n</head>') : r.html;
+  for (const rel of cuts) refs[rel] = (refs[rel] || 0) + 1;
+  const removed = old.local.cuts.filter(rel => --refs[rel] === 0);
+  old.local.cuts = cuts;
+  if (i < state.feed.length) state.feed[i] = post.html;
+  const feed = rss(state.feed.map((html, n) => ({ ...card(n), html })));
+  await writeEditState(state);
+  return { slug: post.slug, html, rss: feed, cuts, removed };
+}
