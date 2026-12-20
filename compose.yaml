@@ -1,13 +1,9 @@
 x-app: &app
-  image: ${COMPOSE_PROJECT_NAME}-blog:local
-  pull_policy: never
+  image: ${BLOG_IMAGE:-ghcr.io/cloong-cn/site:main}
 
 services:
   init:
     <<: *app
-    build:
-      context: .
-      target: site-${SITE_BUILD_ENGINE:-rust}
     user: "0:0"
     command: ["node", "deploy/docker/setup.mjs"]
     environment:
@@ -61,6 +57,7 @@ services:
       db: {condition: service_healthy}
       web: {condition: service_started, restart: true}
     environment:
+      SITE_BUILD_ENGINE: ${SITE_BUILD_ENGINE:-rust}
       JAVA_TOOL_OPTIONS: ${BLOG_JAVA_OPTIONS:-}
       BLOG_INGEST: ${BLOG_INGEST:-false}
       BLOG_DOMAIN: ${BLOG_DOMAIN:-localhost}

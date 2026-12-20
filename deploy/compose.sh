@@ -12,5 +12,7 @@ if [ "$#" -gt 0 ]; then
     printf 'BLOG_DOMAIN=%s\nBLOG_HTTP=80\nBLOG_HTTPS=443\nBLOG_INGEST=false\n' "$1" > .env
   fi
 fi
-docker compose up -d --build --wait
+# Pull before recreating any containers. All three app services use this image.
+docker compose pull --policy always init
+docker compose up -d --no-build --pull missing --wait
 echo '查看后台地址、密码和验证器密钥：docker compose run --rm --no-deps init cat /keys/login'

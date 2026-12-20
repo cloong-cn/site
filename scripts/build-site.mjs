@@ -46,7 +46,11 @@ function rust() {
   const modified = statSync(binary, { throwIfNoEntry: false })?.mtimeMs;
   const src = path.join(root, 'engine/src');
   let compile = !modified;
-  if (existsSync(src)) {
+  // Container images ship the exact binary built alongside these sources.
+  // Never invoke Cargo on a deployment host, even if the binary is missing.
+  if (process.env.SITE_PREBUILT === '1') {
+    if (!modified) return false;
+  } else if (existsSync(src)) {
     try {
       const inputs = ['Cargo.toml', 'Cargo.lock'].map(name => path.join(root, 'engine', name));
       for (const name of readdirSync(src, { recursive: true })) {

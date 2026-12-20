@@ -6,7 +6,7 @@ Rust 负责读取文章和头部字段、统计字数、计算相关文章和系
 
 ## 默认引擎和自动回退
 
-`npm run build`、`npm run build:static`、`npm run dev`、后台发布及 Git 部署共用 `scripts/build-site.mjs`。每次都优先使用 Rust。缺少二进制或 Rust 源码更新时，入口会尝试用 Cargo 编译 release 版本。编译失败、Rust 运行失败或缺少关键输出时，日志会说明原因，随后在独立目录用相同参数重试一次 Node.js。下次发布仍优先尝试 Rust。
+`npm run build`、`npm run build:static`、`npm run dev`、后台发布及 Git 部署共用 `scripts/build-site.mjs`。每次都优先使用 Rust。在源码部署环境中，缺少二进制或 Rust 源码更新时，入口会尝试用 Cargo 编译 release 版本。编译失败、Rust 运行失败或缺少关键输出时，日志会说明原因，随后在独立目录用相同参数重试一次 Node.js。下次发布仍优先尝试 Rust。
 
 两种引擎都需要 Node.js 和 npm 依赖。重试成功后发布脚本才会切换版本，两次均失败则保留线上站点和原内容。无效引擎名、危险的输出路径或主动取消构建不会触发重试。请使用空目录或专用构建目录。
 
@@ -20,7 +20,7 @@ SITE_BUILD_ENGINE=node npm run build:static
 
 显式设置 `SITE_BUILD_ENGINE=node` 可跳过 Rust，移除变量或设为 `rust` 恢复默认。单独诊断引擎时可用 `npm run build:rust` 或 `npm run build:node`，这两个命令直接运行指定引擎，不做自动重试。开发服务器由 Node.js 提供 HTTP 服务。
 
-Docker Compose 默认构建带 Rust 的镜像。可在 `.env` 设置 `SITE_BUILD_ENGINE=node` 选择仅含 Node.js 构建引擎的镜像。更改后运行 `docker compose up -d --build --wait`。Cargo 编译失败时镜像仍保留 Node.js。若无法拉取 Rust 基础镜像，可直接选择 Node.js 镜像。
+Docker Compose 使用 GitHub Actions 预编译的镜像，内含 Rust 可执行文件和 Node.js。容器不会调用 Cargo。Rust 缺失或执行失败时自动回退到 Node.js。要直接使用 Node.js，在 `.env` 设置 `SITE_BUILD_ENGINE=node` 并运行 `docker compose up -d --no-build --wait`，无需更换镜像。详见[镜像部署](docker.md)。
 
 非 Docker 服务器可预先运行 `cargo build --release --locked --manifest-path engine/Cargo.toml`。建议更新已安装的 `deploy/post-receive` 钩子，确保其能找到 Cargo。若要强制使用 Node.js，请为后台服务和 Git 钩子分别设置环境变量，修改服务环境后重启后台。
 

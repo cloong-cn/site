@@ -29,6 +29,8 @@
 
 ## Docker 一键部署
 
+推送到 `main` 后，GitHub Actions 自动编译 Rust 并发布双架构镜像。首次部署请等待工作流成功，私有镜像须先[登录 GHCR](docs/docker.md#镜像发布与访问)。服务器只拉取镜像，无需安装 Rust。
+
 服务器安装 Docker Engine 和 Compose v2.24+，域名指向服务器，开放 TCP 80、443。在项目根目录执行，替换为你的域名。
 
 ```bash
@@ -41,7 +43,7 @@ bash deploy/compose.sh blog.example.com
 docker compose run --rm --no-deps init cat /keys/login
 ```
 
-首次安装只想本机试用时，直接运行 `docker compose up -d --build --wait`，打开 http://localhost:8080 。默认只绑定本机。首次后台文章列表为空，发布后才会出现在前台。详见 [Docker 部署、Grok 直推和备份](docs/docker.md)。
+首次安装只想本机试用时，直接运行 `bash deploy/compose.sh`，打开 http://localhost:8080 。默认只绑定本机。首次后台文章列表为空，发布后才会出现在前台。详见 [Docker 部署、Grok 直推和备份](docs/docker.md)。
 
 ## 本地预览
 
