@@ -88,8 +88,10 @@
         open(false);
         showMatches(found, target);
         var first = matches.querySelector('.post-row a');
-        first.focus({ preventScroll: true });
-        first.scrollIntoView({ block: 'center' });
+        if (first) {
+          first.focus({ preventScroll: true });
+          first.scrollIntoView({ block: 'center' });
+        }
       };
       nav.appendChild(button);
     }
