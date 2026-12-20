@@ -4,7 +4,7 @@
 
 ## 在本地写文章
 
-纯静态模式从 `content/blog/` 读取 Markdown 文件。文件名决定文章地址，例如 `spring-tips.md` 对应 `/blog/spring-tips/`。用 `npm run dev` 预览，确认后用 `npm run build:static` 构建。使用后台时，同样的 Markdown 可以直接写入编辑器，也可以导入为草稿。
+纯静态模式从 `content/blog/` 读取 Markdown 文件。文件名决定文章地址，例如 `spring-tips.md` 对应 `/blog/spring-tips/`。用 `npm run dev` 预览，确认后设置站点根地址 `BLOG_ORIGIN`，用 `npm run build:static` 构建。使用后台时，同样的 Markdown 可以直接写入编辑器，也可以导入为草稿。
 
 ```markdown
 ---

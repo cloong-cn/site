@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { layout } from '../src/templates/layout.mjs';
 import { adminPage, trapPage, shareButton, orbitNav, comments, archivePage, blogHomePage } from '../src/templates/blog.mjs';
 import { homePage } from '../src/templates/home.mjs';
-import { topNav, rulerNav } from '../src/templates/util.mjs';
+import { icon, topNav, rulerNav } from '../src/templates/util.mjs';
 
 export async function frontend(config, ctx, out) {
   const cfg = { ...config, url: '', name: '@@NAME@@', brand: '@@BRAND@@', title: '@@TITLE@@',
@@ -33,7 +33,7 @@ export async function frontend(config, ctx, out) {
       images.update(file).update(await readFile(out + '/' + file));
     }
   }
-  const parts = { imageDigest: images.digest('hex'), ruler, blog: blog([]), withWeekly: blog([{}]), files: ctx.files, shell, orbit, archive: '<main' + archive, home: homePage(cfg, ctx).body,
+  const parts = { external: icon.external, imageDigest: images.digest('hex'), ruler, blog: blog([]), withWeekly: blog([{}]), files: ctx.files, shell, orbit, archive: '<main' + archive, home: homePage(cfg, ctx).body,
     share: shareButton(), comments: comments(cfg, ctx, { slug: 'NATIVESLUG' }),
     nav: Object.fromEntries(['blog','work','about','gallery'].map(current => [current, topNav(cfg,ctx,{ current })])) };
   await writeFile(out + '/frontend.json', JSON.stringify(parts));

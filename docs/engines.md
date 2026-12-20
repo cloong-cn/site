@@ -1,5 +1,7 @@
 # Rust 构建与性能对比
 
+本文适用于 npm 源码构建和 Java 后台。全 Rust 镜像使用[原生发布引擎](native.md)。
+
 构建默认优先使用 Rust，失败时由 Node.js 自动重试一次。已发布文章仍由 Web 服务器直接提供，切换引擎不改变访客的请求路径。
 
 Rust 负责读取文章和头部字段、统计字数、计算相关文章和系列顺序、安排路由与分页、生成 sitemap、robots 和重定向标记、写入页面并行压缩。每次构建启动一个 Node.js 子进程，沿用原有 Markdown 扩展、KaTeX、代码高亮、模板、图片与字体、RSS 和文章缓存。保留这部分依赖可以直接使用现有前端。本地开发服务器通过同一入口构建预览页面。
@@ -14,6 +16,7 @@ Rust 负责读取文章和头部字段、统计字数、计算相关文章和系
 
 ```sh
 npm install
+export BLOG_ORIGIN=https://example.org
 npm run build:static
 SITE_BUILD_ENGINE=node npm run build:static
 ```

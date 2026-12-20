@@ -116,7 +116,7 @@ Gmail 使用独立的 `/api/import/ai-weekly` 接口。它按邮件 ID 去重，
 sample=$(mktemp -d)
 java -ea -cp server/build/blog-server.jar:server/build/test blog.server.WeeklyTest "$sample/blog"
 cp content/blog/*.md "$sample/blog/"
-CONTENT_DIR="$sample" OUT_DIR="$sample/dist" npm run build:static
+BLOG_ORIGIN=http://127.0.0.1:4321 CONTENT_DIR="$sample" OUT_DIR="$sample/dist" npm run build:static
 python3 -m http.server 4321 --bind 127.0.0.1 --directory "$sample/dist"
 ```
 

@@ -76,7 +76,7 @@ pub fn parse(src: &str) -> (Value, &str) {
     (json!({}), src)
 }
 
-fn stats(text: &str) -> (usize, usize) {
+pub(crate) fn stats(text: &str) -> (usize, usize) {
     let (mut cjk, mut words, mut latin) = (0, 0, false);
     for ch in text.chars() {
         if matches!(ch,'㐀'..='鿿'|'豈'..='﫿') {
@@ -291,7 +291,7 @@ pub fn plan(meta: &Value, preview: bool) -> Plan {
     }
     sitemap += "</urlset>\n";
     let robots =
-        format!("User-agent: *\nAllow: /\nDisallow: /admin/\n\nSitemap: {origin}/sitemap.xml\n");
+        format!("User-agent: *\nAllow: /\nDisallow: /admin/\nDisallow: /_admin/\nDisallow: /_trap/\nSitemap: {origin}/sitemap.xml\n");
     Plan {
         render: json!({"pages":pages,"weeklyCount":wc,"archiveCount":ac,"articles":articles,"groups":groups}),
         redirects,

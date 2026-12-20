@@ -175,7 +175,7 @@ export function weeklyPage(cfg, ctx, issues, weeks = groupWeeks(issues), number 
 ${blogHeader(ctx, WEEKLY, `共 ${issues.length} 期 · ${description}`, issues.length)}
 ${weeks.map(([range, entries]) => `<section class="weekly-past"><h2>${range}</h2>
 <ol>${entries.map(p => `<li><a href="${ctx.href(`${BLOG}${p.slug}/`)}">
-<time class="num">${ymd(p.date)}</time><h3>${issueName(p)}</h3>${icon.arrow}</a></li>`).join('')}</ol></section>`).join('')}
+<time class="num" datetime="${ymd(p.date)}">${ymd(p.date)}</time><h3>${issueName(p)}</h3>${icon.arrow}</a></li>`).join('')}</ol></section>`).join('')}
 ${pager(ctx, WEEKLY, number, total)}
 <div class="archive-foot">${footer(cfg, ctx)}</div>
 </div></main>`,
