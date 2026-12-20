@@ -46,7 +46,7 @@ let again = false;
 function rebuild() {
   if (building) { again = true; return building; }
   building = new Promise((resolve) => {
-    const p = spawn(process.execPath, [path.join(root, 'scripts/build.mjs'), '--dev'], { cwd: root, stdio: 'inherit' });
+    const p = spawn(process.execPath, [path.join(root, 'scripts/build-site.mjs'), '--dev'], { cwd: root, stdio: 'inherit' });
     p.on('exit', (code) => {
       building = null;
       if (code === 0) clients.forEach((c) => c.write('data: reload\n\n'));

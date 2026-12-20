@@ -30,12 +30,7 @@ stamp="$(date +%Y%m%d-%H%M%S)-$code"
 while [ -e "$BUILDS/$stamp" ]; do sleep 1; stamp="$(date +%Y%m%d-%H%M%S)-$code"; done
 
 cd "$SRC"
-case "${SITE_BUILD_ENGINE:-node}" in
-  node) builder=(node scripts/build.mjs) ;;
-  rust) builder=("$SRC/engine/target/release/site-build") ;;
-  *) echo "SITE_BUILD_ENGINE 应为 node 或 rust" >&2; exit 1 ;;
-esac
-if ! SITE_PREVIOUS="$BASE/live" SITE_PUBLISH=1 CONTENT_DIR="$content" MEDIA_DIR="$BASE/media" OUT_DIR="$BUILDS/$stamp" "${builder[@]}"; then
+if ! SITE_PREVIOUS="$BASE/live" SITE_PUBLISH=1 CONTENT_DIR="$content" MEDIA_DIR="$BASE/media" OUT_DIR="$BUILDS/$stamp" node scripts/build-site.mjs; then
   rm -rf "${BUILDS:?}/$stamp"
   echo "构建失败，网站还是之前的样子。" >&2
   exit 1

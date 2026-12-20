@@ -1,25 +1,28 @@
 # Rust 构建与性能对比
 
-默认仍用 Node.js。可以先在测试目录用自己的文章试跑 Rust，特别是有大量图片或长文的站点。已发布文章仍由 Web 服务器直接提供，切换引擎不改变访客的请求路径。
+构建默认优先使用 Rust，失败时由 Node.js 自动重试一次。已发布文章仍由 Web 服务器直接提供，切换引擎不改变访客的请求路径。
 
-Rust 负责读取文章和头部字段、统计字数、计算相关文章和系列顺序、安排路由与分页、生成 sitemap、robots 和重定向标记、写入页面并行压缩。每次构建启动一个 Node.js 子进程，沿用原有 Markdown 扩展、KaTeX、代码高亮、模板、图片与字体、RSS 和文章缓存。保留这部分依赖可以直接使用现有前端。后台预览和开发服务器仍使用原有脚本。
+Rust 负责读取文章和头部字段、统计字数、计算相关文章和系列顺序、安排路由与分页、生成 sitemap、robots 和重定向标记、写入页面并行压缩。每次构建启动一个 Node.js 子进程，沿用原有 Markdown 扩展、KaTeX、代码高亮、模板、图片与字体、RSS 和文章缓存。保留这部分依赖可以直接使用现有前端。本地开发服务器通过同一入口构建预览页面。
 
-## 启用和回退
+## 默认引擎和自动回退
 
-本地准备 Node.js、项目依赖和 Rust 1.85 或更新版本。输出路径使用空目录或专属的站点构建目录，重新构建时会清空目录。
+`npm run build`、`npm run build:static`、`npm run dev`、后台发布及 Git 部署共用 `scripts/build-site.mjs`。每次都优先使用 Rust。缺少二进制或 Rust 源码更新时，入口会尝试用 Cargo 编译 release 版本。编译失败、Rust 运行失败或缺少关键输出时，日志会说明原因，随后在独立目录用相同参数重试一次 Node.js。下次发布仍优先尝试 Rust。
+
+两种引擎都需要 Node.js 和 npm 依赖。重试成功后发布脚本才会切换版本，两次均失败则保留线上站点和原内容。无效引擎名、危险的输出路径或主动取消构建不会触发重试。请使用空目录或专用构建目录。
+
+本地安装 Node.js、npm 依赖。使用 Rust 需要已有构建程序或 Rust 1.85 及以上版本。
 
 ```sh
 npm install
-OUT_DIR=dist-rust npm run build:rust -- --static
+npm run build:static
+SITE_BUILD_ENGINE=node npm run build:static
 ```
 
-Docker Compose 可以在项目的 `.env` 中加入下面的设置，执行 `docker compose up -d --build --wait`。回退时把值改为 `node` 后重新构建并启动。Rust 编译工具只在编译阶段使用。
+显式设置 `SITE_BUILD_ENGINE=node` 可跳过 Rust，移除变量或设为 `rust` 恢复默认。单独诊断引擎时可用 `npm run build:rust` 或 `npm run build:node`，这两个命令直接运行指定引擎，不做自动重试。开发服务器由 Node.js 提供 HTTP 服务。
 
-```dotenv
-SITE_BUILD_ENGINE=rust
-```
+Docker Compose 默认构建带 Rust 的镜像。可在 `.env` 设置 `SITE_BUILD_ENGINE=node` 选择仅含 Node.js 构建引擎的镜像。更改后运行 `docker compose up -d --build --wait`。Cargo 编译失败时镜像仍保留 Node.js。若无法拉取 Rust 基础镜像，可直接选择 Node.js 镜像。
 
-非 Docker 部署先在项目根目录运行 `cargo build --release --locked --manifest-path engine/Cargo.toml`，再为后台服务和 Git 发布钩子分别设置 `SITE_BUILD_ENGINE=rust`，更新已安装的 `deploy/post-receive` 钩子并确保其能找到 Cargo。重启后台服务后生效。恢复默认值只需去掉该变量并重启服务。构建失败时发布脚本保留线上版本。
+非 Docker 服务器可预先运行 `cargo build --release --locked --manifest-path engine/Cargo.toml`。建议更新已安装的 `deploy/post-receive` 钩子，确保其能找到 Cargo。若要强制使用 Node.js，请为后台服务和 Git 钩子分别设置环境变量，修改服务环境后重启后台。
 
 ## 复现与检查
 
@@ -30,6 +33,7 @@ npm run bench:engines
 REVERSE=1 python3 test/engines.py 500 1000 5000
 TEST_RUST=1 python3 test/publish-changes.py
 bash test/engine-modes.sh
+bash test/engine-fallback.sh
 ```
 
 使用固定随机种子，每篇约千字，含五个小标题，不含图片。每个规模使用新目录，两组各自先清空文章缓存全量发布，再为同一篇文章追加一段文字并增量发布。字体和资源使用共享磁盘缓存。默认全量先跑 Node.js，增量先跑 Rust，设置 REVERSE=1 可调换顺序。计时覆盖整个构建命令，约每 50 毫秒采样一次进程树的 RSS 总和，含 Rust 启动的 Node.js，可能重复计算共享内存。未计入 Java、数据库导出、任务排队或切换线上版本。
@@ -84,7 +88,7 @@ Linux 容器 CPU 配额相当于 4 核，Node.js 24.22.3，Rust 1.85.1 release�
 - Rust 仍逐篇读取源文件并计算 SHA-256。后台可以重新导出整批文件，文件时间和大小不足以判断内容是否变化。渲染器先给出可用的源文件摘要，命中时只接收文件名、头部字段和摘要，复用已解析的正文、简介、字数及阅读时间。只有未命中的文章需要传输 Markdown 和统计用纯文本。
 - Rust 使用单独的私有缓存 `articles-rust.json`。缓存保留解析后的正文与页面依赖，省去每篇完整的模板 HTML。首次切换引擎需要建立缓存。两种引擎交替运行会分别保留各自最近一次的缓存。
 - 复用时核对文章、模板、上下篇、关联文章、共享字体字符集和上个版本的 HTML 摘要。字体子集从本地缓存恢复，缺少字体、压缩文件或遇到回滚时可重新渲染。压缩阶段跳过已经复用且没有额外静态文件的文章目录。
-- 仍会处理全站链接、共享字体统计、索引和列表。原文读取、摘要计算及元数据传输仍随文章数量增长。默认发布引擎保持 Node.js。
+- 仍会处理全站链接、共享字体统计、索引和列表。原文读取、摘要计算及元数据传输仍随文章数量增长。
 
 ### 第二阶段实测（加入单篇处理之前）
 

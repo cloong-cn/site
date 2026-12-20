@@ -7,7 +7,7 @@ services:
     <<: *app
     build:
       context: .
-      target: site-${SITE_BUILD_ENGINE:-node}
+      target: site-${SITE_BUILD_ENGINE:-rust}
     user: "0:0"
     command: ["node", "deploy/docker/setup.mjs"]
     environment:

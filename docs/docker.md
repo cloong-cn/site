@@ -32,6 +32,8 @@ docker compose run --rm --no-deps init cat /keys/login
 
 把验证器密钥作为基于时间的密钥添加到手机验证器，使用 6 位动态验证码和密码登录输出的随机地址。密码和验证器密钥保存在私有 `keys` 卷，限制 Docker 和服务器管理权限。`/admin/` 是假登录入口。
 
+默认优先使用 Rust 构建站点，失败时自动用 Node.js 重试一次。需要跳过 Rust 时，在 `.env` 设置 `SITE_BUILD_ENGINE=node` 并执行 `docker compose up -d --build --wait`。详见[构建引擎说明](engines.md)。
+
 首次数据库没有文章。可从后台导入 Markdown 或 ZIP，检查内容后手动发布。首页初始资料来自 `content/site.json`。上线前请替换示例资料、项目和图片。静态页面构建成功后才切换，文章和上传图片持久化在 Docker 数据卷中。
 
 ## Grok 周报直推

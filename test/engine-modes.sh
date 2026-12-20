@@ -5,7 +5,7 @@ base="$(mktemp -d)"
 trap 'rm -rf -- "$base"' EXIT
 export BLOG_ORIGIN=https://example.org SOURCE_DATE_EPOCH=1790812800
 export SITE_CACHE_DIR="$base/cache" SITE_PUBLISH=1
-unset CONTENT_DIR OUT_DIR SITE_PREVIOUS
+unset CONTENT_DIR OUT_DIR SITE_PREVIOUS SITE_BUILD_ENGINE
 for mode in --static --dev --preview; do
   echo "Testing $mode"
   OUT_DIR="$base/node" node scripts/build.mjs "$mode"
@@ -20,7 +20,8 @@ mkdir -p "$base/content/blog"
 printf '%s\n' '---' 'title: 发布测试' 'date: 2026-06-01' '---' '正文' > "$base/content/blog/example.md"
 SITE_BUILD_ENGINE=node bash deploy/build-site.sh initial
 first="$(readlink "$base/live")"
-SITE_BUILD_ENGINE=rust bash deploy/build-site.sh rust
+bash deploy/build-site.sh rust >"$base/default.log" 2>&1
+grep -q "Rust built" "$base/default.log"
 second="$(readlink "$base/live")"
 test "$first" != "$second"
 node test/compare-output.mjs "$first" "$second"

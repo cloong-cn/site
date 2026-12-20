@@ -7,8 +7,9 @@
   "scripts": {
     "dev": "node scripts/dev.mjs",
     "dev:admin": "node scripts/dev.mjs --admin-demo",
-    "build:static": "node scripts/build.mjs --static",
-    "build": "node scripts/build.mjs",
+    "build:static": "node scripts/build-site.mjs --static",
+    "build": "node scripts/build-site.mjs",
+    "build:node": "node scripts/build.mjs",
     "build:rust": "cargo run --release --locked --manifest-path engine/Cargo.toml --",
     "bench:engines": "cargo build --release --locked --manifest-path engine/Cargo.toml && python3 test/engines.py",
     "preview": "node scripts/dev.mjs --serve",

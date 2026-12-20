@@ -8,7 +8,7 @@
 
 ## 工作方式
 
-- **发布文章**　后台将已发布的内容导出到临时目录，由 [build-site.sh](../deploy/build-site.sh) 调用 Node.js 生成静态页面。构建成功后切换 `/srv/blog/live`，失败时保留线上页面。
+- **发布文章**　后台将已发布的内容导出到临时目录，由 [build-site.sh](../deploy/build-site.sh) 优先调用 Rust 生成静态页面，失败时自动改用 Node.js 重试一次。构建成功后切换 `/srv/blog/live`，失败时保留线上页面。
 - **部署代码**　向服务器的 Git 仓库推送 `main`，钩子用 `/srv/blog/content` 中的已发布内容重新构建。GitHub 上的仓库和服务器仓库相互独立。
 - **访问网站**　Nginx 或 Caddy 从 `/srv/blog/live` 提供静态页面，把评论和后台接口转发到本机的两个 Java 服务。后台或数据库停机时，已发布页面仍可访问。
 
@@ -16,7 +16,7 @@
 
 - 相邻的手动和定时文章发布可共用一次构建。空闲时首个任务最多等 300 毫秒，每批最多 64 篇。再次发布同一篇文章、撤下、删除或回滚会分隔批次。每篇保留自己的任务编号和文章链接。已改动的旧版本会跳过并单独报错。整批构建失败时，有效文章仍保留原来的线上版本。
 - 每次都生成独立的版本目录。后台仍需导出已发布内容并计算链接、归档和字体，未变的文章可以复用 Markdown、页面和字形信息。最终内容一致时从上一版硬链接页面和预压缩文件。请勿直接编辑版本目录，包括旧版本，修改会影响共享同一文件的版本。单次设置 `SITE_FULL_BUILD=1` 可跳过文章和页面缓存及硬链接复用。字体和图片仍使用已有缓存。
-- 文章缓存位于源码目录的 `.cache/articles.json`，只保留最近一次构建的内容。不要把它放进公开站点目录或加入版本控制。清除缓存后可重新生成。
+- 文章缓存和发布快照位于源码目录的 `.cache/`，只保留最近一次构建的内容。不要把它放进公开站点目录或加入版本控制。清除缓存后可重新生成。
 - Docker 通过站点设置传入 `BLOG_ORIGIN`。直接安装时，后台发布默认使用 `site.origin`，代码部署钩子需设置 `BLOG_ORIGIN` 或在 `site.config.mjs` 中设置相同的正式域名。部署后运行 `deploy/check.sh` 检查 canonical、robots.txt 和 sitemap.xml。文章包含 BlogPosting 和面包屑结构化数据。
 - 更新已有部署时，需同时更新后台服务、构建脚本和 [Caddy](../deploy/Caddyfile) 或 [Nginx](../deploy/nginx.conf) 中的 `article_alias` 规则。只把带有构建生成的 `redirect.txt` 的旧文章地址转给后台，保留查询参数，返回 301。未启用这条规则的静态托管仍使用 HTML 跳转页。
 - 归档每页 50 篇，搜索或按标签筛选时加载全站标题、摘要和标签索引。周报每页最多 12 周。每个分页有独立地址，进入站点地图。相对路径的离线预览将归档放在同一页，无需联网读取索引。
@@ -29,6 +29,7 @@
 
 以下示例在一台全新的 Ubuntu 24.04 服务器上使用 systemd 和 sudo。准备好域名和 SSH 登录密钥，把根域名和 `www` 解析到服务器。命令里的 `服务器IP`、`你的用户名`、`yourname.dev` 和公钥文件名按实际情况替换。
 
+- 推荐安装 Rust 1.85+ 和 Cargo，或提前编译 Rust 引擎。参阅[引擎切换与自动回退](engines.md)。
 - 系统安装 Node.js 20.9+ 和 npm。Git 钩子与 systemd 都要能在系统路径中找到它们。可按 [Node.js 安装指南](https://nodejs.org/en/download)安装。
 - 安装 Git、JDK 21 和命令行工具。Web 服务器选择 [Caddy 2.11+](https://caddyserver.com/docs/install) 或 Nginx。选择 PostgreSQL 时还需安装 PostgreSQL 14+。
 - 在项目的 `site.config.mjs` 中设置正式 `url`，保留 `admin.enabled` 和 `comments.enabled` 为 `true`，把站点配置提交到要部署的 `main` 分支。
