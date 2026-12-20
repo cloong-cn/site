@@ -1,4 +1,5 @@
 """Exercise the host migration without controlling systemd or a live database."""
+import io
 import json
 import os
 from pathlib import Path
@@ -47,11 +48,28 @@ class HostTest(unittest.TestCase):
         with host.publish_lock(), self.assertRaises(BlockingIOError):
             host.publish_lock()
 
+    def test_trap_count(self):
+        with patch.object(host, 'pg', return_value='24|51|1|0|0|0|650') as pg:
+            self.assertEqual(host.counts()['trap_hit'], 650)
+            self.assertIn('FROM blog.trap_hit', pg.call_args.args[-1])
+
+    def test_reinstalled_hook(self):
+        self.record.write_text('{}')
+        hook = (host.COMPOSE.parent / 'deploy/post-receive').read_text()
+        hook = hook.replace('/var/lib/blog-host/systemd.json', str(self.record))
+        # No actual checkout, build, or systemctl is allowed in this test.
+        guard = hook.split('while read -r old new ref; do')[0] + '\nexit 47\n'
+        result = host.subprocess.run(['bash', '-ec', guard], cwd=self.root,
+                                     env=dict(os.environ, BLOG_BASE=str(self.root), GIT_DIR=str(self.root)),
+                                     capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('Docker', result.stdout)
+
     def test_limits_required(self):
-        for result in ('false true', 'true false', 'false false'):
+        for result in ('false true true', 'true false true', 'true true false'):
             with patch.object(host, 'read', return_value=result), self.assertRaises(RuntimeError):
                 host.check_resources()
-        with patch.object(host, 'read', return_value='true true'):
+        with patch.object(host, 'read', return_value='true true true'):
             host.check_resources()
 
     def test_separate_groups(self):
@@ -76,6 +94,7 @@ class HostTest(unittest.TestCase):
             self.assertEqual(service['network_mode'], 'host')
             self.assertEqual(service['user'], '888:888' if name == 'admin' else '889:889')
             self.assertEqual(int(service['mem_limit']), (1024 if name == 'admin' else 300) * 1024**2)
+            self.assertEqual(int(service['memswap_limit']), int(service['mem_limit']))
             self.assertEqual(int(service['pids_limit']), 512 if name == 'admin' else 256)
             self.assertIn('-Xmx128m', service['environment']['JAVA_TOOL_OPTIONS'])
             self.assertEqual(service['ulimits']['nofile'], 4096)
@@ -86,17 +105,57 @@ class HostTest(unittest.TestCase):
             self.assertTrue(mounts['/settings/service.properties']['read_only'])
             self.assertTrue(mounts['/settings/service.properties']['source'].endswith(name + '.properties'))
 
+    def test_java_diagnostic(self):
+        for failed in (False, True):
+            log = '后台地址：https://example.org/secret-path/\n连不上数据库：连接超时'
+            with patch.object(host, 'compose', return_value=log) as cmd, patch('sys.stderr', new=io.StringIO()) as err:
+                if failed:
+                    cmd.side_effect = host.subprocess.CalledProcessError(1, 'java', output=log.encode())
+                    with self.assertRaises(RuntimeError):
+                        host.java_check({}, 'admin')
+                else:
+                    host.java_check({}, 'admin')
+                self.assertNotIn('secret-path', err.getvalue())
+                self.assertIn('连接超时', err.getvalue())
+
+    def test_busy_does_not_interrupt(self):
+        self.simulate()
+        self.record.write_text(json.dumps(self.state))
+        with host.publish_lock():
+            for op in (lambda: host.switch({}, self.root, self.state),
+                       lambda: host.rollback({}),
+                       lambda: host.standalone_backup({}, self.root, False),
+                       lambda: host.standalone_backup({}, self.root, True)):
+                with self.assertRaises(BlockingIOError):
+                    op()
+        self.assertEqual(self.calls, [])
+        self.assertTrue(self.record.exists())
+
+    def assert_locked(self):
+        with self.assertRaises(BlockingIOError):
+            with host.publish_lock():
+                pass
+
     def simulate(self, error=None):
         self.calls = []
         def run(*args, **kwargs):
+            self.assert_locked()
             self.calls.append(args)
+            if 'exec' in args and error == 'db':
+                raise RuntimeError('database unreachable')
+            if 'ps' in args:
+                return 'admin\ncomments'
+            if 'exec' in args:
+                return 'database ok'
             if args[0] == 'docker' and 'up' in args and error == 'start':
                 raise RuntimeError('start')
         def backup(folder):
+            self.assert_locked()
             self.calls.append(('backup',))
             if error == 'backup':
                 raise RuntimeError('backup')
             return {'post': 1, 'comment': 2}
+        self.replace('original_state', lambda: self.state)
         self.replace('run', run)
         self.replace('backup', backup)
         self.replace('counts', lambda: {'post': 1, 'comment': 0 if error == 'counts' else 2})
@@ -109,7 +168,7 @@ class HostTest(unittest.TestCase):
         self.assertFalse(any('pg_restore' in args for args in self.calls))
 
     def test_failure(self):
-        for error in ['backup', 'start', 'counts']:
+        for error in ['backup', 'start', 'db', 'counts']:
             with self.subTest(error=error):
                 self.simulate(error)
                 with self.assertRaises(RuntimeError):
@@ -126,9 +185,17 @@ class HostTest(unittest.TestCase):
         self.assertLess(self.calls.index(('backup',)), next(i for i, c in enumerate(self.calls) if 'up' in c))
         photo = self.root / 'new.jpg'
         photo.write_bytes(b'after migration')
-        host.restore({}, json.loads(self.record.read_text()))
+        host.rollback({})
         self.assert_restored()
         self.assertEqual(photo.read_bytes(), b'after migration')
+
+    def test_docker_backup(self):
+        self.simulate()
+        host.standalone_backup({}, self.root, True)
+        self.assertIn('stop', self.calls[1])
+        self.assertIn('up', self.calls[-1])
+        with host.publish_lock():
+            pass
 
     def test_standalone_failure(self):
         self.simulate('backup')

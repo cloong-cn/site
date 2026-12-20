@@ -24,8 +24,9 @@ CACHE = Path('/var/cache/blog-host')
 COMPOSE = Path(__file__).resolve().parents[1] / 'compose.nginx.yaml'
 UNITS = ('blog-admin', 'blog-comments')
 SERVICES = ('admin', 'comments')
-DEFAULT_IMAGE = 'ghcr.io/cloong-cn/site:main'
-TABLES = ('post', 'post_revision', 'site_revision', 'album', 'comment', 'weekly_receipt')
+# Published by main ca88b74. Pin the multi-platform manifest for both check and migrate.
+DEFAULT_IMAGE = 'ghcr.io/cloong-cn/site@sha256:7619bf77e863567c6ed9e5571ee799e11b6f969a049a6fa553dec5433e7a019c'
+TABLES = ('post', 'post_revision', 'site_revision', 'album', 'comment', 'weekly_receipt', 'trap_hit')
 
 
 def require(ok, message):
@@ -167,8 +168,53 @@ def check_accounts(env):
 
 
 def check_resources():
-    limits = read('docker', 'info', '--format', '{{.MemoryLimit}} {{.PidsLimit}}')
-    require(limits == 'true true', 'Docker 无法执行内存或任务数限制，请先检查 cgroup 配置')
+    limits = read('docker', 'info', '--format', '{{.MemoryLimit}} {{.PidsLimit}} {{.SwapLimit}}')
+    require(limits == 'true true true', 'Docker 无法执行内存、任务数或交换空间限制，请先检查 cgroup 配置')
+
+
+def java_check(env, service, *, running=False):
+    action = ('exec', '-T') if running else ('run', '--rm', '--no-deps', '--pull', 'never', '-T')
+    try:
+        log = compose(env, *action, service, 'java', '-jar', '/opt/blog.jar', service,
+                      'check', '--config', '/settings/service.properties',
+                      output=subprocess.PIPE, stderr=subprocess.STDOUT)
+    except subprocess.CalledProcessError as error:
+        report_check((error.output or b'').decode(errors='replace'))
+        raise RuntimeError(f'{service} Java 自检失败，退出码 {error.returncode}') from None
+    report_check(log)
+
+
+def report_check(log):
+    for line in log.splitlines():
+        if '后台地址' not in line and 'admin.path' not in line:
+            print(line, file=sys.stderr)
+
+
+# Build outside the release tree. Do not invoke the deployment script or touch live.
+BUILD_CHECK = r"""
+set -euo pipefail
+cd /srv/blog/src
+test -x /app/engine/target/release/site-build
+for d in /app/.cache /srv/blog{,/media,/builds,/content}; do test -w "$d"; done
+scratch=$(mktemp -d /app/.cache/preflight.XXXXXXXX)
+trap 'rm -rf -- "$scratch"' EXIT
+export SITE_PUBLISH=1 CONTENT_DIR=/srv/blog/content MEDIA_DIR=/srv/blog/media
+export SOURCE_DATE_EPOCH=$(date +%s)
+for engine in rust node; do
+    export SITE_BUILD_ENGINE="$engine" OUT_DIR="$scratch/$engine" SITE_CACHE_DIR="$scratch/cache-$engine"
+    node scripts/build-site.mjs 2>&1 | tee "$scratch/$engine.log"
+    if [ "$engine" = rust ]; then
+        grep -q 'Rust built' "$scratch/rust.log" || { echo 'Rust 试构建未成功，不能用回退结果代替'; exit 1; }
+    fi
+    for file in index.html rss.xml sitemap.xml robots.txt; do test -s "$OUT_DIR/$file"; done
+done
+"""
+
+
+def trial_build(env):
+    origin = properties(SETTINGS / 'admin.properties')['site.origin'].split(',')[0].strip()
+    compose(env, 'run', '--rm', '--no-deps', '--pull', 'never', '-T',
+            '-e', 'BLOG_ORIGIN=' + origin, 'admin', 'bash', '-ec', BUILD_CHECK)
 
 
 def check(env):
@@ -195,15 +241,11 @@ def check(env):
             link.symlink_to('/app/' + name)
         require(os.readlink(link) == '/app/' + name, f'错误的镜像链接 {link}')
     compose(env, 'config', '-q')
-    compose(env, 'pull', '--policy', 'always', 'admin')
+    policy = 'missing' if '@sha256:' in env['BLOG_IMAGE'] else 'always'
+    compose(env, 'pull', '--policy', policy, 'admin')
     for service in SERVICES:
-        # The Java check prints the secret login URL. Do not log it.
-        compose(env, 'run', '--rm', '--no-deps', '--pull', 'never', '-T', service,
-                'java', '-jar', '/opt/blog.jar', service, 'check', '--config',
-                '/settings/service.properties', output=subprocess.DEVNULL)
-    compose(env, 'run', '--rm', '--no-deps', '--pull', 'never', '-T', 'admin', 'bash', '-ec',
-            'test -s /srv/blog/src/scripts/build-site.mjs && test -x /app/engine/target/release/site-build'
-            ' && node -v && for d in /app/.cache /srv/blog{,/media,/builds,/content}; do test -w "$d"; done')
+        java_check(env, service)
+    trial_build(env)
     print('Nginx、镜像、配置、目录权限和数据库连接检查通过', flush=True)
 
 
@@ -234,7 +276,12 @@ def original_state():
     return dict(enabled=enabled, hook=mode)
 
 
-def restore(env, state):
+def rollback(env):
+    with publish_lock():
+        restore_locked(env, json.loads((STATE / 'systemd.json').read_text()))
+
+
+def restore_locked(env, state):
     # Never restore a stale dump over a live database, even after a failed switch.
     compose(env, 'down', '--timeout', '45')
     if state['enabled']:
@@ -248,6 +295,12 @@ def restore(env, state):
 
 
 def switch(env, dest, state):
+    with publish_lock():
+        require(original_state() == state, '检查期间旧服务或钩子状态改变，请重试')
+        switch_locked(env, dest, state)
+
+
+def switch_locked(env, dest, state):
     record = STATE / 'systemd.json'
     with record.open('x') as f:
         json.dump(state, f)
@@ -258,15 +311,16 @@ def switch(env, dest, state):
             set_hook(state['hook'] & ~0o111)
         system('disable')
         system('stop')
-        with publish_lock():
-            before = backup(dest)
-            compose(env, 'up', '-d', '--no-build', '--pull', 'never', '--wait', '--wait-timeout', '120')
-            after = counts()
-            require(all(after[k] >= n for k, n in before.items()), '迁移后表记录减少，请核对备份')
-            print('Docker 已接管后台和评论。数据库计数', after)
+        before = backup(dest)
+        compose(env, 'up', '-d', '--no-build', '--pull', 'never', '--wait', '--wait-timeout', '120')
+        for service in SERVICES:
+            java_check(env, service, running=True)
+        after = counts()
+        require(all(after[k] >= n for k, n in before.items()), '迁移后表记录减少，请核对备份')
+        print('Docker 已接管后台和评论。数据库计数', after)
     except BaseException:
         print('迁移未完成，正在恢复原服务。', file=sys.stderr)
-        restore(env, state)
+        restore_locked(env, state)
         raise
 
 
@@ -283,6 +337,11 @@ def publish_lock():
 
 
 def standalone_backup(env, dest, docker):
+    with publish_lock():
+        backup_locked(env, dest, docker)
+
+
+def backup_locked(env, dest, docker):
     # Start the existing containers, even if the registry is offline or main moved.
     if docker:
         running = compose(env, 'ps', '--services', '--status', 'running', output=subprocess.PIPE)
@@ -295,8 +354,7 @@ def standalone_backup(env, dest, docker):
             compose(env, 'stop')
         else:
             system('stop')
-        with publish_lock():
-            backup(dest)
+        backup(dest)
     finally:
         if docker:
             compose(env, 'up', '-d', '--no-recreate', '--no-build', '--pull', 'never',
@@ -316,6 +374,8 @@ def main():
             and read('docker', 'context', 'show') == 'default', '仅支持本机 Docker 默认上下文')
     os.umask(0o077)
     STATE.mkdir(mode=0o700, exist_ok=True)
+    # Allow the blog hook to stat the marker, never list this directory or read the record.
+    STATE.chmod(0o711)
     lock = (STATE / 'lock').open('a')
     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     env = prepare(args.image)
@@ -327,9 +387,7 @@ def main():
         return
     if args.action == 'rollback':
         require(record.exists(), '没有迁移记录，未修改服务')
-        with publish_lock():
-            pass
-        restore(env, json.loads(record.read_text()))
+        rollback(env)
         return
     dest = args.backup_dir
     require(dest.is_absolute() and not dest.resolve().is_relative_to(SITE), '请使用站点外的绝对备份路径')
@@ -348,9 +406,6 @@ def main():
     check(env)
     space(dest)
     if args.action == 'migrate':
-        # Pulling can take minutes. Check again before interrupting either service.
-        with publish_lock():
-            require(original_state() == state, '检查期间旧服务或钩子状态改变，请重试')
         switch(env, dest, state)
 
 

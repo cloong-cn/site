@@ -25,6 +25,12 @@ command -v node >/dev/null || { echo "服务器上找不到 node（需要 20.9 �
 exec 9>"$BASE/.deploy.lock"
 flock 9
 
+# Recheck under the shared lock in case a migration completed while we waited.
+if [ -e /var/lib/blog-host/systemd.json ]; then
+  say "Docker 迁移记录存在，跳过源码部署和 systemd 重启。"
+  exit 0
+fi
+
 while read -r old new ref; do
   if [ "$ref" != "refs/heads/$BRANCH" ]; then
     echo "收到 $ref，只有 $BRANCH 分支会部署，跳过"
