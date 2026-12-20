@@ -1,10 +1,21 @@
 """Verify incremental invalidation for changes that also affect other pages."""
 from pathlib import Path
 from runpy import run_path
+import os
+import subprocess
 import tempfile
 
 helpers = run_path(str(Path(__file__).with_name('publish-bench.py')))
-run, hashes = helpers['run'], helpers['hashes']
+hashes = helpers['hashes']
+
+def run(root, name, previous=None, full=False):
+    out = helpers['run'](root, name, previous, full)
+    if os.getenv('TEST_RUST') == '1':
+        prior = previous.with_name('rust-' + previous.name) if previous else None
+        rust = helpers['run'](root, 'rust-' + name, prior, full, engine='rust')
+        subprocess.run(['node', 'test/compare-output.mjs', out, rust], check=True)
+    return out
+
 with tempfile.TemporaryDirectory() as tmp:
     root = Path(tmp)
     blog = root / 'blog'

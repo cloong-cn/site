@@ -2,7 +2,7 @@
 
 用 Markdown 写文章，在作品页展示项目，用图集记录生活。访客直接读取构建好的 HTML。你可以只托管静态文件，也可以在自己的服务器上运行编辑后台和评论服务。
 
-[Docker 一键部署](#docker-一键部署) · [本地预览](#本地预览) · [纯静态部署](#纯静态部署) · [部署编辑后台](docs/deploy.md) · [思源笔记](#从思源笔记发布) · [AI 周报](docs/weekly.md) · [写作指南](docs/writing.md)
+[Docker 一键部署](#docker-一键部署) · [本地预览](#本地预览) · [纯静态部署](#纯静态部署) · [部署编辑后台](docs/deploy.md) · [思源笔记](#从思源笔记发布) · [AI 周报](docs/weekly.md) · [写作指南](docs/writing.md) · [Rust 构建与性能对比](docs/engines.md)
 
 ## 功能亮点
 

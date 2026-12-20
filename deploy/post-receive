@@ -50,6 +50,10 @@ while read -r old new ref; do
     echo "$deps_hash" > node_modules/.deploy-hash
   fi
 
+  if [ "${SITE_BUILD_ENGINE:-node}" = rust ]; then
+    say "编译 Rust 构建引擎"
+    cargo build --release --locked --manifest-path engine/Cargo.toml
+  fi
   say "构建"
   if ! bash "$SRC/deploy/build-site.sh" "代码 ${new:0:7}：$(git log -1 --format=%s "$new")"; then
     echo "修好后再推送一次就行。" >&2

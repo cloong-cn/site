@@ -11,7 +11,7 @@ COPY server/src server/src
 COPY server/build.sh server/sqlite.sql server/
 RUN sh server/build.sh
 
-FROM eclipse-temurin:21-jdk-jammy
+FROM eclipse-temurin:21-jdk-jammy AS runtime
 WORKDIR /app
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
 COPY --from=node /app/node_modules ./node_modules
@@ -20,3 +20,16 @@ COPY --chown=1000:1000 . .
 RUN command -v flock && node -v && mkdir -p /app/.cache && chown 1000:1000 /app/.cache
 ENV LANG=C.UTF-8 HOME=/tmp
 USER 1000:1000
+
+# Optional Rust target. The default target keeps the original runtime dependencies.
+FROM rust:1.85-bullseye AS compiler
+WORKDIR /build
+COPY engine/Cargo.toml engine/Cargo.lock ./
+COPY engine/src ./src
+RUN cargo build --release --locked
+
+FROM runtime AS site-rust
+COPY --from=compiler /build/target/release/site-build /app/engine/target/release/site-build
+ENV SITE_BUILD_ENGINE=rust
+
+FROM runtime AS site-node

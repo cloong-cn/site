@@ -4,6 +4,8 @@
 //   node scripts/build.mjs --preview   relative links, so the output also works from a sub-folder
 // On the server the articles come from the database: the admin service writes them into a folder and builds with
 //   CONTENT_DIR=<that folder> (blog/*.md, site.json, albums.json)  MEDIA_DIR=/srv/blog/media (uploaded pictures, /media/…)
+import { createInterface } from 'node:readline';
+import { once } from 'node:events';
 import { readFile, writeFile, mkdir, rm, readdir, copyFile } from 'node:fs/promises';
 import { existsSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -27,6 +29,18 @@ import { createFonts, interFaces } from './fonts.mjs';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const args = new Set(process.argv.slice(2));
+// A single renderer process keeps Marked extensions, templates, Sharp and fonts identical.
+const worker = args.has('--render-worker');
+if (worker) console.log = console.error;
+const input = worker ? createInterface({ input: process.stdin, crlfDelay: Infinity })[Symbol.asyncIterator]() : null;
+async function send(value) {
+  if (!process.stdout.write(JSON.stringify(value) + '\n')) await once(process.stdout, 'drain');
+}
+async function receive() {
+  const line = await input.next();
+  if (line.done) throw new Error('构建引擎意外断开');
+  return JSON.parse(line.value);
+}
 const DEV = args.has('--dev');
 const PREVIEW = args.has('--preview');
 const OUT = path.resolve(root, process.env.OUT_DIR || 'dist');
@@ -359,15 +373,27 @@ function article(body, file) {
   return html + footnoteList(file);
 }
 
-async function loadPosts() {
+async function* sources() {
+  if (worker) {
+    for (;;) {
+      const item = await receive();
+      if (item === null) return;
+      yield item;
+    }
+  }
   const dir = path.join(CONTENT, 'blog');
-  if (!existsSync(dir)) return [];
+  if (!existsSync(dir)) return;
+  for (const file of (await readdir(dir)).filter(f => f.endsWith('.md')).sort()) {
+    yield { file, ...frontmatter(readFileSync(path.join(dir, file), 'utf8')) };
+  }
+}
+
+async function loadPosts() {
   marked.setOptions({ gfm: true });
   marked.use({ renderer: { code: (t) => (/^(math|latex|katex)$/i.test(t.lang || '') ? `<div class="math-display">${tex(t.text, true)}</div>
 ` : codeBlock(t.text, t.lang)) }, extensions: [highlight, wikilink, footnoteDef, footnoteRef, mathBlock, mathInline] }); /* code coloured like Xcode, see highlight.mjs */
   const posts = [];
-  for (const file of (await readdir(dir)).filter((f) => f.endsWith('.md')).sort()) {
-    const { data, body: source } = frontmatter(readFileSync(path.join(dir, file), 'utf8'));
+  for await (const { file, data, body: source } of sources()) {
     const body = data.series === 'AI 周报' ? weeklyMarkdown(source) : source;
     if (data.draft === true && !DEV) continue;
     const slug = file.replace(/\.md$/, '').trim().replace(/\s+/g, '-');
@@ -395,8 +421,7 @@ async function loadPosts() {
       series: data.series ? String(data.series).trim() : '',
       tags: Array.isArray(data.tags) ? data.tags : data.tags ? [String(data.tags)] : [],
       description: data.description || (firstPara.length > 120 ? firstPara.slice(0, 118) + '…' : firstPara),
-      minutes: readingMinutes(text),
-      words: wordCount(text).total,
+      ...(worker ? { text } : { minutes: readingMinutes(text), words: wordCount(text).total }),
       html: embedAlbums(await media.rewrite(parsed.html, info), slug),
       math: parsed.math, /* this article has a formula: its page loads KaTeX's stylesheet */
       draft: data.draft === true,
@@ -727,9 +752,11 @@ async function writePage(r) {
   const out = r.path.endsWith('/') ? path.join(OUT, r.path, 'index.html') : path.join(OUT, r.path);
   mkdirSync(path.dirname(out), { recursive: true });
   if (cache && r.cached.key && !duplicates.has(out) && !existsSync(out) && cache.reuse(out, Buffer.from(html), true)) {
+    if (worker) return send([path.relative(OUT, out), null]);
     linkedPages.add(out);
     return;
   }
+  if (worker) return send([path.relative(OUT, out), html]);
   writeFileSync(out, html);
 }
 
@@ -857,7 +884,7 @@ const cache = publishing && !DEV && !PREVIEW && !process.env.SITE_FULL_BUILD ? a
     ...['marked', 'katex', 'highlight.js'].map(name => path.join(pkgDir(name), 'package.json')),
   ],
 }) : null;
-await rm(OUT, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); /* Windows: a file just served can stay locked for a moment */
+if (!worker) await rm(OUT, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); /* Windows: a file just served can stay locked for a moment */
 await mkdir(OUT, { recursive: true });
 
 const media = await createMedia({ root, out: OUT, log: (m) => console.log(m), mediaDir: MEDIA_DIR, galleryDir: GALLERY_DIR });
@@ -867,7 +894,7 @@ cfg.hasGallery = albums.length > 0;
 for (const a of albums) a.share = await media.shareImage(a.cover.src);
 const posts = await loadPosts();
 linkPosts(posts);
-relate(posts);
+if (!worker) relate(posts);
 const tags = tagIndex(posts);
 const issues = posts.filter(isWeekly);
 const notes = posts.filter(p => !isWeekly(p));
@@ -877,43 +904,85 @@ await buildAssets();
 
 const globalKey = createHash('sha256').update(JSON.stringify([cfg, files, new Date().getFullYear(), process.env.TZ])).digest('hex');
 const weeks = groupWeeks(issues);
-const weeklyCount = Math.ceil(weeks.length / 12);
-const archiveCount = PREVIEW ? 1 : Math.max(1, Math.ceil(posts.length / archiveSize));
-const archiveIndex = archiveCount > 1 ? await emit('search.json', Buffer.from(JSON.stringify(
-  posts.map(p => [p.slug, p.title, ymd(p.date), p.tags, p.description])
-))) : '';
-const pages = [
-  { path: '/', render: (ctx) => homePage(cfg, ctx) },
-  { path: '/about/', render: (ctx) => aboutPage(cfg, ctx) },
-  ...(cfg.work?.projects?.length ? [{ path: '/work/', render: (ctx) => workPage(cfg, ctx) }] : []),
-  { path: '/blog/', render: (ctx) => blogHomePage(cfg, ctx, notes, tagIndex(notes), issues) },
-  ...Array.from({ length: weeklyCount }, (_, i) => ({
-    path: pageUrl(WEEKLY, i + 1),
-    render: ctx => weeklyPage(cfg, ctx, issues, weeks.slice(i * 12, i * 12 + 12), i + 1, weeklyCount),
-  })),
-  ...posts.map((p, i) => ({ post: p, index: i, path: `/blog/${p.slug}/`, render: (ctx) => postPage(cfg, ctx, p, posts[i + 1], posts[i - 1]) })),
-  /* after the articles, so an article that happens to be called "archive" cannot take its place (checks() warns) */
-  ...Array.from({ length: archiveCount }, (_, i) => ({
-    path: pageUrl('/blog/archive/', i + 1),
-    render: ctx => archivePage(cfg, ctx, posts, tags, i + 1, archiveCount, archiveIndex),
-  })),
-  ...(albums.length ? [{ path: '/gallery/', render: (ctx) => galleryPage(cfg, ctx, albums) }] : []),
-  ...albums.map((a) => ({ path: `/gallery/${a.slug}/`, render: (ctx) => albumPage(cfg, ctx, a) })),
-  { path: '/404.html', render: (ctx) => notFoundPage(cfg, ctx) },
-  /* the admin page: Nginx / Caddy show it only at its secret address (admin.path), never at /_admin/ itself;
-     /admin/, /wp-login.php … get the decoy page instead */
-  ...(cfg.admin?.enabled ? [{ path: '/_admin/', render: (ctx) => adminPage(cfg, ctx, posts) }, { path: '/_trap/', render: (ctx) => trapPage(cfg, ctx) }] : []),
-];
-/* an article moved to a new address: the old one forwards to it */
-const taken = new Set(['archive', ...posts.map((p) => p.slug)]);
-for (const p of posts) {
-  for (const a of p.aliases) {
-    if (!a || taken.has(a) || !/^[\p{L}\p{N}][\p{L}\p{N}_.-]*$/u.test(a)) continue;
-    taken.add(a);
-    if (publishing && /^[\p{L}\p{N}][\p{L}\p{N}_.-]{0,119}$/u.test(p.slug) && !p.slug.includes('..'))
-      await put(path.join(OUT, 'blog', a, 'redirect.txt'), p.slug);
-    pages.push({ path: `/blog/${a}/`, render: (ctx) => redirectPage(cfg, ctx, `/blog/${p.slug}/`, p.title) });
+let weeklyCount, archiveCount, archiveIndex, pages;
+if (worker) {
+  await send({
+    origin: cfg.url, work: Boolean(cfg.work?.projects?.length), admin: Boolean(cfg.admin?.enabled),
+    albums: albums.map(a => [a.slug, !a.draft, encodeURI(a.slug)]), weeks: weeks.length, archiveSize, weekly: WEEKLY,
+    posts: posts.map(p => ({
+      slug: p.slug, url: encodeURI(p.slug), date: ymd(p.date), modified: ymd(p.updated || p.date),
+      series: p.series, tags: p.tags, aliases: p.aliases.filter(a => /^[\p{L}\p{N}][\p{L}\p{N}_.-]*$/u.test(a)),
+      redirectable: /^[\p{L}\p{N}][\p{L}\p{N}_.-]{0,119}$/u.test(p.slug) && !p.slug.includes('..'), draft: p.draft, text: p.text,
+    })),
+  });
+  const plan = await receive();
+  const groups = plan.groups.map(g => g.map(i => posts[i]));
+  plan.articles.forEach(([minutes, words, related, group], i) => {
+    const p = posts[i];
+    delete p.text;
+    Object.assign(p, { minutes, words, related: related.map(j => posts[j]), seriesPosts: groups[group] || null });
+  });
+  ({ weeklyCount, archiveCount } = plan);
+  archiveIndex = await searchIndex();
+  const templates = {
+    home: ctx => homePage(cfg, ctx), about: ctx => aboutPage(cfg, ctx), work: ctx => workPage(cfg, ctx),
+    blog: ctx => blogHomePage(cfg, ctx, notes, tagIndex(notes), issues),
+    weekly: (ctx, i) => weeklyPage(cfg, ctx, issues, weeks.slice(i * 12, i * 12 + 12), i + 1, weeklyCount),
+    article: (ctx, i) => postPage(cfg, ctx, posts[i], posts[i + 1], posts[i - 1]),
+    archive: (ctx, i) => archivePage(cfg, ctx, posts, tags, i + 1, archiveCount, archiveIndex),
+    gallery: ctx => galleryPage(cfg, ctx, albums), album: (ctx, i) => albumPage(cfg, ctx, albums[i]),
+    missing: ctx => notFoundPage(cfg, ctx), admin: ctx => adminPage(cfg, ctx, posts), trap: ctx => trapPage(cfg, ctx),
+    redirect: (ctx, i) => redirectPage(cfg, ctx, `/blog/${posts[i].slug}/`, posts[i].title),
+  };
+  pages = plan.pages.map(([kind, path, index]) => ({
+    path, index, post: kind === 'article' ? posts[index] : null, render: ctx => templates[kind](ctx, index),
+  }));
+} else {
+  weeklyCount = Math.ceil(weeks.length / 12);
+  archiveCount = PREVIEW ? 1 : Math.max(1, Math.ceil(posts.length / archiveSize));
+  archiveIndex = await searchIndex();
+  pages = await nodePages();
+}
+async function searchIndex() {
+  return archiveCount > 1 ? emit('search.json', Buffer.from(JSON.stringify(
+    posts.map(p => [p.slug, p.title, ymd(p.date), p.tags, p.description])
+  ))) : '';
+}
+async function nodePages() {
+  const pages = [
+    { path: '/', render: (ctx) => homePage(cfg, ctx) },
+    { path: '/about/', render: (ctx) => aboutPage(cfg, ctx) },
+    ...(cfg.work?.projects?.length ? [{ path: '/work/', render: (ctx) => workPage(cfg, ctx) }] : []),
+    { path: '/blog/', render: (ctx) => blogHomePage(cfg, ctx, notes, tagIndex(notes), issues) },
+    ...Array.from({ length: weeklyCount }, (_, i) => ({
+      path: pageUrl(WEEKLY, i + 1),
+      render: ctx => weeklyPage(cfg, ctx, issues, weeks.slice(i * 12, i * 12 + 12), i + 1, weeklyCount),
+    })),
+    ...posts.map((p, i) => ({ post: p, index: i, path: `/blog/${p.slug}/`, render: (ctx) => postPage(cfg, ctx, p, posts[i + 1], posts[i - 1]) })),
+    /* after the articles, so an article that happens to be called "archive" cannot take its place (checks() warns) */
+    ...Array.from({ length: archiveCount }, (_, i) => ({
+      path: pageUrl('/blog/archive/', i + 1),
+      render: ctx => archivePage(cfg, ctx, posts, tags, i + 1, archiveCount, archiveIndex),
+    })),
+    ...(albums.length ? [{ path: '/gallery/', render: (ctx) => galleryPage(cfg, ctx, albums) }] : []),
+    ...albums.map((a) => ({ path: `/gallery/${a.slug}/`, render: (ctx) => albumPage(cfg, ctx, a) })),
+    { path: '/404.html', render: (ctx) => notFoundPage(cfg, ctx) },
+    /* the admin page: Nginx / Caddy show it only at its secret address (admin.path), never at /_admin/ itself;
+       /admin/, /wp-login.php … get the decoy page instead */
+    ...(cfg.admin?.enabled ? [{ path: '/_admin/', render: (ctx) => adminPage(cfg, ctx, posts) }, { path: '/_trap/', render: (ctx) => trapPage(cfg, ctx) }] : []),
+  ];
+  /* an article moved to a new address: the old one forwards to it */
+  const taken = new Set(['archive', ...posts.map((p) => p.slug)]);
+  for (const p of posts) {
+    for (const a of p.aliases) {
+      if (!a || taken.has(a) || !/^[\p{L}\p{N}][\p{L}\p{N}_.-]*$/u.test(a)) continue;
+      taken.add(a);
+      if (publishing && /^[\p{L}\p{N}][\p{L}\p{N}_.-]{0,119}$/u.test(p.slug) && !p.slug.includes('..'))
+        await put(path.join(OUT, 'blog', a, 'redirect.txt'), p.slug);
+      pages.push({ path: `/blog/${a}/`, render: (ctx) => redirectPage(cfg, ctx, `/blog/${p.slug}/`, p.title) });
+    }
   }
+  return pages;
 }
 // A repeated path (e.g. a legacy article named archive) must never write through a hard link.
 const duplicates = new Set(), destinations = new Set();
@@ -929,11 +998,12 @@ for (const r of rendered) await writePage(r);
 await media.copyNeeded();
 
 await put(path.join(OUT, 'rss.xml'), rss(posts.filter((p) => !p.draft)));
-await put(path.join(OUT, 'sitemap.xml'), sitemap(posts.filter((p) => !p.draft)));
-await put(path.join(OUT, 'robots.txt'), `User-agent: *\nAllow: /\nDisallow: /admin/\n\nSitemap: ${cfg.url}/sitemap.xml\n`);
+if (!worker) await put(path.join(OUT, 'sitemap.xml'), sitemap(posts.filter((p) => !p.draft)));
+if (!worker) await put(path.join(OUT, 'robots.txt'), `User-agent: *\nAllow: /\nDisallow: /admin/\n\nSitemap: ${cfg.url}/sitemap.xml\n`);
 
 await checks(posts);
 if (publishing) console.log('压缩站点文件');
-const compressed = DEV || PREVIEW ? 0 : await precompress(OUT);
-if (cache) await cache.save().catch(e => console.warn('文章缓存未写入', e.message));
-console.log(`built ${pages.length} pages, ${posts.length} posts${DEV ? ' (drafts included)' : ''}${compressed ? `, ${compressed} files precompressed` : ''} in ${Date.now() - t0} ms → ${path.relative(root, OUT) || '.'}/`);
+const compressed = worker || DEV || PREVIEW ? 0 : await precompress(OUT);
+if (cache) await cache.save(!worker).catch(e => console.warn('文章缓存未写入', e.message));
+if (worker) await send(null);
+else console.log(`built ${pages.length} pages, ${posts.length} posts${DEV ? ' (drafts included)' : ''}${compressed ? `, ${compressed} files precompressed` : ''} in ${Date.now() - t0} ms → ${path.relative(root, OUT) || '.'}/`);

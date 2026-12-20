@@ -66,8 +66,8 @@ export async function incremental({ root, out, previous, dependencies }) {
         throw e;
       }
     },
-    async save() {
-      console.log(`复用 Markdown ${hits} 篇，复用文章页面 ${pages} 篇，复用预压缩文件 ${reused} 组`);
+    async save(reportCompression = true) {
+      console.log(`复用 Markdown ${hits} 篇，复用文章页面 ${pages} 篇` + (reportCompression ? `，复用预压缩文件 ${reused} 组` : ''));
       const temp = cache + '.' + process.pid;
       await mkdir(path.dirname(cache), { recursive: true });
       await writeFile(temp, JSON.stringify({ version, entries }), { mode: 0o600 });

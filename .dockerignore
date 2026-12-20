@@ -11,3 +11,6 @@
 !deploy/build-site.sh
 !deploy/Caddyfile
 !server/schema.sql
+!engine/Cargo.toml
+!engine/Cargo.lock
+!engine/src/**

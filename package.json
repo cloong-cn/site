@@ -9,6 +9,8 @@
     "dev:admin": "node scripts/dev.mjs --admin-demo",
     "build:static": "node scripts/build.mjs --static",
     "build": "node scripts/build.mjs",
+    "build:rust": "cargo run --release --locked --manifest-path engine/Cargo.toml --",
+    "bench:engines": "cargo build --release --locked --manifest-path engine/Cargo.toml && python3 test/engines.py",
     "preview": "node scripts/dev.mjs --serve",
     "video": "node scripts/video.mjs",
     "album": "node scripts/album.mjs",

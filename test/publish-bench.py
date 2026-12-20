@@ -14,15 +14,16 @@ def hashes(root):
     return {str(p.relative_to(root)): hashlib.sha256(p.read_bytes()).digest()
             for p in root.rglob('*') if p.is_file()}
 
-def run(root, name, previous=None, full=False):
+def run(root, name, previous=None, full=False, engine="node"):
     env = dict(os.environ, CONTENT_DIR=str(root), OUT_DIR=str(root / name), GALLERY_DIR=str(root / 'empty'),
                BLOG_ORIGIN='https://example.org', SOURCE_DATE_EPOCH='1790812800', SITE_PUBLISH='1', SITE_PREVIOUS=str(previous or ''),
-               SITE_FULL_BUILD='1' if full else '', SITE_CACHE_DIR=str(root / 'private'))
-    result = subprocess.check_output(['node', 'scripts/build.mjs'], env=env, text=True)
+               SITE_FULL_BUILD='1' if full else '', SITE_CACHE_DIR=str(root / ('private-' + engine)))
+    command = ['engine/target/release/site-build'] if engine == 'rust' else ['node', 'scripts/build.mjs']
+    result = subprocess.check_output(command, env=env, text=True)
     print(name, *[line for line in result.splitlines() if line.startswith(('复用', 'built'))], flush=True)
     return root / name
 
-def bench(root, n):
+def generate(root, n):
     print(n, flush=True)
     blog = root / 'blog'
     blog.mkdir(parents=True)
@@ -37,6 +38,10 @@ def bench(root, n):
         body = '\n\n'.join('## ' + sentence()[:8] + '\n\n' + ''.join(sentence() + '。' for _ in range(7)) for _ in range(5))
         day = date(2026, 10, 1) - timedelta(days=i)
         (blog / f'post-{i}.md').write_text(f'---\ntitle: {sentence()[:15]} {i}\ndate: {day}\ntags: [开发, {rng.choice(words)}]\n---\n\n{body}')
+    return blog
+
+def bench(root, n):
+    blog = generate(root, n)
     baseline = run(root, 'initial')
     for trial in range(3):
         with (blog / 'post-0.md').open('a') as f:
