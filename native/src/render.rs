@@ -759,10 +759,13 @@ fn media(root: &Path, src: &Path, data: &V, seen: &mut HashSet<String>) -> Resul
             continue;
         }
         let p = src.join(name);
-        ensure!(
-            p.is_file() && !p.is_symlink() && p.canonicalize()?.starts_with(src.canonicalize()?),
-            "missing upload {name}"
-        );
+        if !p.is_file() || p.is_symlink() || !p.canonicalize()?.starts_with(src.canonicalize()?) {
+            return Err(anyhow::anyhow!("missing upload {name}").context(Problem(
+                422,
+                "missing_media".into(),
+                "请检查文章和图集引用的媒体文件是否存在".into(),
+            )));
+        }
         link(&p, &root.join("media").join(name))?
     }
     Ok(())

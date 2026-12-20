@@ -1,6 +1,7 @@
 """Rust service integration test. Only use an isolated, disposable database."""
 import base64
 import contextlib
+import errno
 import hashlib
 import hmac
 import io
@@ -8,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import secrets
+import signal
 import socket
 import shutil
 import subprocess
@@ -67,7 +69,7 @@ def job(task, state="done"):
         j = call("jobs/" + task["job"])
         if j["state"] in ("done", "failed"):
             assert j["state"] == state, j
-            return j["result"]
+            return j if state == "failed" else j["result"]
         time.sleep(.1)
     raise RuntimeError("publish timeout")
 
@@ -169,6 +171,8 @@ native.assets={front}
         stack.callback(proc.terminate)
         if mode == "admin":
             admin_process = proc
+        else:
+            comments_process = proc
         for _ in range(100):
             assert proc.poll() is None
             try:
@@ -233,11 +237,15 @@ native.assets={front}
     job(call("publish-all", {}, 202))
     assert len(call("posts/revisions?id=" + str(pid))["revisions"]) >= 4
     more(root, post, pid)
+    stop_services(admin_process, comments_process)
+    if not pg:
+        check_publish_shutdown(root)
 
 
 def more(root, post, pid):
     data = dict(slug=slug+"-draft", title="外部草稿", date="2026-01-04", tags=["AI 周报"],
                 markdown="## 新闻\n\n内容")
+    call("ingest/draft", dict(data, tags="AI 周报"), 400, push)
     draft = call("ingest/draft", data, 201, push)
     call("ingest/draft", dict(data, slug=slug+"-new"), 409, push)
     call("sources/disable", {"id": "config"})
@@ -330,7 +338,9 @@ def more(root, post, pid):
     job(call("posts/unpublish", dict(id=card["id"]), 202))
     before = (root / "live").resolve()
     bad = call("posts/save", dict(post, slug=slug+"-bad", body="![](/media/2026/aaaaaaaaaaaaaaaa.jpg)"))
-    job(call("posts/publish", bad, 202), "failed")
+    failed = job(call("posts/publish", bad, 202), "failed")
+    assert failed["code"] == "missing_media" and "渲染静态页面" in failed["error"], failed
+    assert "aaaaaaaaaaaaaaaa" not in failed["error"] and str(root) not in failed["error"]
     assert before == (root / "live").resolve()
     assert call("posts/get?id=" + str(bad["id"]))["state"] == "draft"
     job(call("posts/unpublish", dict(id=pid), 202))
@@ -357,6 +367,68 @@ def more(root, post, pid):
                             "--config", root / service], check=True)
     call("logout", {})
     call("me", status=401)
+
+
+def stop_services(admin_process, comments_process):
+    # 100 Continue proves the request handler is already reading the body.
+    with socket.create_connection(("127.0.0.1", admin), 5) as sock:
+        sock.sendall((f"POST {route}login HTTP/1.1\r\nHost: localhost\r\nOrigin: {origin}\r\n"
+                      "Content-Type: application/json\r\nExpect: 100-continue\r\n"
+                      "Content-Length: 2\r\nConnection: close\r\n\r\n").encode())
+        with sock.makefile("rb") as stream:
+            assert stream.readline().startswith(b"HTTP/1.1 100 ")
+            while stream.readline() not in (b"\r\n", b""):
+                pass
+            admin_process.terminate()
+            time.sleep(.35)
+            assert admin_process.poll() is None, "dropped an active request on SIGTERM"
+            sock.sendall(b"[]")
+            assert stream.readline().startswith(b"HTTP/1.1 400 ")
+    assert admin_process.wait(timeout=10) == 0
+    comments_process.send_signal(signal.SIGINT)
+    assert comments_process.wait(timeout=10) == 0
+
+
+def check_publish_shutdown(root):
+    # Pause a real build at frontend.json without changing the shared assets.
+    # A controlled render failure must be journaled before exit. The next job
+    # must remain queued, not start another build while the service stops.
+    control = root / "shutdown"
+    control.mkdir()
+    fifo = control / "frontend.json"
+    os.mkfifo(fifo)
+    props = control / "admin"
+    props.write_text((root / "admin").read_text().replace(
+        f"native.assets={front}", f"native.assets={control}").replace(
+        f"blog.base={root}", f"blog.base={control}"))
+    journal = control / ".native-queue.json"
+    journal.write_text(json.dumps([dict(id=str(i), route="publish-all", state="queued")
+                                   for i in range(2)]))
+    with subprocess.Popen([binary, "admin", "--config", props]) as proc:
+        try:
+            for _ in range(200):
+                assert proc.poll() is None
+                try:
+                    writer = os.open(fifo, os.O_WRONLY | os.O_NONBLOCK)
+                    break
+                except OSError as e:
+                    if e.errno != errno.ENXIO:
+                        raise
+                    time.sleep(.05)
+            else:
+                raise AssertionError("publish did not start")
+            with os.fdopen(writer, "wb") as stream:
+                proc.terminate()
+                time.sleep(.35)
+                assert proc.poll() is None, "publisher abandoned running build"
+                stream.write(b"invalid JSON")
+            assert proc.wait(timeout=10) == 0
+            active, pending = json.loads(journal.read_text())
+            assert active["state"] == "failed" and "JSON" in active["error"], active
+            assert pending["state"] == "queued", pending
+        finally:
+            if proc.poll() is None:
+                proc.kill()
 
 
 with tempfile.TemporaryDirectory() as tmp, contextlib.ExitStack() as stack:

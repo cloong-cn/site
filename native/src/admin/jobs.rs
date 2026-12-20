@@ -31,7 +31,7 @@ fn persist(s: &State, q: &VecDeque<V>) -> Result<()> {
 
 fn recover(s: &State, base: &Path) -> Result<()> {
     let path = base.join(".native-queue.json");
-    let mut q = s.queue.lock().unwrap();
+    let mut q = s.queue.checked_lock()?;
     if path.exists() {
         ensure!(
             !path.is_symlink() && path.metadata()?.len() < 8 << 20,
@@ -105,7 +105,7 @@ pub fn submit(s: &State, db: &mut Db, route: &str, mut v: V) -> Result<Reply> {
     } else if route == "deploys/rollback" {
         guard(build_name(text(&v, "build")), 400, "build", "无效版本")?
     }
-    let mut q = s.queue.lock().unwrap();
+    let mut q = s.queue.checked_lock()?;
     q.retain(|j| number(j, "ended") == 0 || number(j, "ended") > now() - 3600000);
     while q.len() >= 256 && q.front().is_some_and(|j| number(j, "ended") > 0) {
         q.pop_front();
@@ -138,13 +138,13 @@ pub fn submit(s: &State, db: &mut Db, route: &str, mut v: V) -> Result<Reply> {
     Ok(reply(202, out))
 }
 pub fn status(s: &State, id: &str) -> Result<Reply> {
-    let q = s.queue.lock().unwrap();
+    let q = s.queue.checked_lock()?;
     let mut job = q
         .iter()
         .find(|x| x["id"] == id)
         .ok_or_else(|| fail(404, "not_found", "任务不存在"))?
         .clone();
-    job.as_object_mut().unwrap().remove("input");
+    job.as_object_mut().context("invalid job")?.remove("input");
     job["queue"] = json!(q
         .iter()
         .filter(|x| x["ended"].is_null())
@@ -152,7 +152,41 @@ pub fn status(s: &State, id: &str) -> Result<Reply> {
         .collect::<Vec<_>>());
     ok(job)
 }
-pub fn start(a: Arc<App>) -> Result<()> {
+// Only expose reviewed messages. I/O and database errors can contain paths,
+// connection details and private document text.
+fn failure<'a>(job: &V, err: &'a anyhow::Error) -> (&'a str, String) {
+    let stage = match (text(job, "route"), number(job, "step")) {
+        ("import", _) => "导入文档",
+        ("deploys/rollback", _) => "回滚版本",
+        (_, 2) => "写入文章和图集",
+        (_, 3) => "渲染静态页面",
+        (_, 5) => "核对版本并切换网站",
+        _ => "准备发布",
+    };
+    if let Some(p) = err.downcast_ref::<Problem>() {
+        return (&p.1, format!("{stage}失败：{}", p.2));
+    }
+    let hint = if let Some(io) = err.downcast_ref::<std::io::Error>() {
+        match io.kind() {
+            std::io::ErrorKind::NotFound => "所需文件或目录不存在",
+            std::io::ErrorKind::PermissionDenied => "文件或目录权限不足",
+            std::io::ErrorKind::StorageFull => "存储空间不足",
+            std::io::ErrorKind::WouldBlock => "资源正被占用，请稍后再试",
+            _ => "文件读写异常，请查看服务日志",
+        }
+    } else if err.is::<chrono::ParseError>() {
+        "请检查文章日期是否为 YYYY-MM-DD"
+    } else if err.is::<serde_json::Error>() {
+        "请检查站点或图集的 JSON 格式"
+    } else if err.is::<postgres::Error>() || err.is::<rusqlite::Error>() {
+        "数据库操作失败，请查看服务日志"
+    } else {
+        "请查看服务日志"
+    };
+    ("build", format!("{stage}失败：{hint}"))
+}
+
+pub fn start(a: Arc<App>, stop: Arc<AtomicBool>) -> Result<thread::JoinHandle<Result<()>>> {
     let base = a.cfg.base().canonicalize()?;
     let lock = fs::OpenOptions::new()
         .create(true)
@@ -160,25 +194,41 @@ pub fn start(a: Arc<App>) -> Result<()> {
         .open(base.join(".native-worker.lock"))?;
     lock.try_lock_exclusive()
         .context("another admin already owns this queue")?;
-    recover(a.admin.as_ref().unwrap(), &base)?;
-    thread::spawn(move || {
-        let _worker_lock = lock;
-        let s = a.admin.as_ref().unwrap();
+    let state = a.admin.as_ref().context("admin state missing")?;
+    // Hold the exclusive journal lock through the last in-flight HTTP submission.
+    state
+        .worker_lock
+        .set(lock)
+        .map_err(|_| anyhow::anyhow!("worker already started"))?;
+    recover(state, &base)?;
+    Ok(thread::spawn(move || {
+        let s = a.admin.as_ref().context("admin state missing")?;
         let mut next = 0;
-        loop {
+        while !stop.load(Ordering::Acquire) {
             thread::sleep(Duration::from_millis(250));
+            if stop.load(Ordering::Acquire) {
+                break;
+            }
             if now() >= next {
                 next = now() + 60000;
-                let mut d = a.db.lock().unwrap();
+                let mut d = a.db.checked_lock()?;
                 if let Ok(due) = d.q("SELECT id,version,@ms(publish_at) AS at FROM post WHERE deleted_at IS NULL AND publish_at<=@now ORDER BY publish_at,id LIMIT 64", &[]) {
                     for p in due {
-                        let _ = submit(s, &mut d, "posts/publish", p);
+                        if stop.load(Ordering::Acquire) {
+                            break;
+                        }
+                        if let Err(e) = submit(s, &mut d, "posts/publish", p) {
+                            eprintln!("scheduled publish submission failed: {e:#}");
+                        }
                     }
                 }
             }
             let mut batch = vec![];
             {
-                let mut q = s.queue.lock().unwrap();
+                let mut q = s.queue.checked_lock()?;
+                if stop.load(Ordering::Acquire) {
+                    break;
+                }
                 for j in q.iter_mut().filter(|x| x["state"] == "queued").take(64) {
                     if !batch.is_empty()
                         && (j["route"] != "posts/publish"
@@ -207,16 +257,16 @@ pub fn start(a: Arc<App>) -> Result<()> {
             if batch.is_empty() {
                 continue;
             }
-            let update = |f: &dyn Fn(&mut V)| {
+            let update = |f: &dyn Fn(&mut V)| -> Result<()> {
                 for j in s
                     .queue
-                    .lock()
-                    .unwrap()
+                    .checked_lock()?
                     .iter_mut()
                     .filter(|j| j["state"] == "running")
                 {
                     f(j)
                 }
+                Ok(())
             };
             let progress = |n: i32, msg: &str| {
                 update(&|j| {
@@ -224,12 +274,12 @@ pub fn start(a: Arc<App>) -> Result<()> {
                     j["log"] = json!(format!("{}{msg}\n", text(j, "log")))
                 })
             };
-            progress(1, &format!("准备构建，共 {} 个任务", batch.len()));
+            progress(1, &format!("准备构建，共 {} 个任务", batch.len()))?;
             let result = if batch[0]["route"] == "import" {
-                progress(2, "检查文档和附件");
-                files::import(&a, &batch[0]["input"]).map(|result| {
-                    update(&|j| j["result"] = result.clone());
-                    String::new()
+                progress(2, "检查文档和附件")?;
+                files::import(&a, &batch[0]["input"]).and_then(|result| {
+                    update(&|j| j["result"] = result.clone())?;
+                    Ok(String::new())
                 })
             } else {
                 run(&a, &batch, progress)
@@ -256,22 +306,16 @@ pub fn start(a: Arc<App>) -> Result<()> {
                     }
                     Err(e) => {
                         j["state"] = json!("failed");
-                        let (code, msg) = e
-                            .downcast_ref::<Problem>()
-                            .map_or(("build", "发布失败，请查看服务日志"), |p| {
-                                (&p.1, &p.2)
-                            });
+                        let (code, msg) = failure(j, e);
                         j["error"] = json!(msg);
                         j["code"] = json!(code);
                     }
                 }
-            });
-            if let Err(e) = persist(s, &s.queue.lock().unwrap()) {
-                eprintln!("queue completion: {e}")
-            }
+            })?;
+            persist(s, &*s.queue.checked_lock()?).context("queue completion")?;
         }
-    });
-    Ok(())
+        Ok(())
+    }))
 }
 pub fn build_name(name: &str) -> bool {
     regex::Regex::new(r"^[0-9]{8}-[0-9]{6}-[0-9a-z]{1,12}$")
@@ -298,7 +342,7 @@ fn check(p: &V, v: &V) -> Result<()> {
 // Rehearse a migrated database without starting HTTP or the scheduled publisher.
 pub fn trial_build(a: &App) -> Result<()> {
     let base = a.cfg.base();
-    ensure!(a.db.lock().unwrap().lite(), "trial requires SQLite");
+    ensure!(a.db.checked_lock()?.lite(), "trial requires SQLite");
     for name in [
         "live",
         "builds",
@@ -310,11 +354,11 @@ pub fn trial_build(a: &App) -> Result<()> {
             "use a fresh isolated site directory"
         );
     }
-    run(a, &[json!({"route":"publish-all"})], |_, _| {})?;
+    run(a, &[json!({"route":"publish-all"})], |_, _| Ok(()))?;
     Ok(())
 }
 
-fn run(a: &App, batch: &[V], step: impl Fn(i32, &str)) -> Result<String> {
+fn run(a: &App, batch: &[V], step: impl Fn(i32, &str) -> Result<()>) -> Result<String> {
     let cfg = &a.cfg;
     let base = cfg.base().canonicalize()?;
     let lock = fs::OpenOptions::new()
@@ -335,7 +379,7 @@ fn run(a: &App, batch: &[V], step: impl Fn(i32, &str)) -> Result<String> {
         return Ok(name.into());
     }
     let (mut all, site, albums) = {
-        let mut db = a.db.lock().unwrap();
+        let mut db = a.db.checked_lock()?;
         let mut all = db.q("SELECT p.id,p.aliases,r.slug,r.title,r.date,r.tags,r.description,r.cover,r.comments,r.body,r.extra,r.words,@ms(p.first_published_at) AS published FROM post p JOIN post_revision r ON r.id=p.published_revision WHERE p.deleted_at IS NULL", &[])?;
         for job in batch
             .iter()
@@ -372,7 +416,7 @@ fn run(a: &App, batch: &[V], step: impl Fn(i32, &str)) -> Result<String> {
             .collect::<Vec<_>>();
         (all, posts::site(cfg, &mut db)?["data"].clone(), albums)
     };
-    step(2, "写入文章和图集");
+    step(2, "写入文章和图集")?;
     let name = format!(
         "{}-{:08x}",
         Utc::now().format("%Y%m%d-%H%M%S"),
@@ -403,7 +447,7 @@ fn run(a: &App, batch: &[V], step: impl Fn(i32, &str)) -> Result<String> {
         }
         fs::write(stage.join("site.json"), site.to_string())?;
         fs::write(stage.join("albums.json"), serde_json::to_vec(&albums)?)?;
-        step(3, "渲染静态页面");
+        step(3, "渲染静态页面")?;
         render::build(
             &render::assets(cfg),
             &dir,
@@ -413,8 +457,8 @@ fn run(a: &App, batch: &[V], step: impl Fn(i32, &str)) -> Result<String> {
             &albums,
             Some(&live),
         )?;
-        step(5, "核对版本并切换网站");
-        a.db.lock().unwrap().tx(|db| {
+        step(5, "核对版本并切换网站")?;
+        a.db.checked_lock()?.tx(|db| {
             for j in batch.iter().filter(|j| text(j, "route").starts_with("posts/")) {
                 let v = &j["input"];
                 let id = v["id"].to_string();
@@ -503,6 +547,22 @@ fn prune(dir: &Path, current: &str, keep: usize) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn failures_include_stage_without_private_details() {
+        let job = json!({"step":3});
+        let e = std::io::Error::new(std::io::ErrorKind::NotFound, "/private/token").into();
+        assert_eq!(
+            failure(&job, &e).1,
+            "渲染静态页面失败：所需文件或目录不存在"
+        );
+        let e = anyhow::anyhow!("private content");
+        assert_eq!(failure(&job, &e).1, "渲染静态页面失败：请查看服务日志");
+        assert_eq!(
+            failure(&job, &fail(409, "changed", "文章已经修改")).0,
+            "changed"
+        );
+    }
+
     #[test]
     fn restart_preserves_order_but_not_uncertain_mutations() {
         let base = tempfile::tempdir().unwrap();

@@ -8,7 +8,10 @@ use std::{
     fs,
     io::Read,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex, MutexGuard,
+    },
     thread,
 };
 use tiny_http::{Header, Request, Response};
@@ -18,6 +21,22 @@ mod admin;
 mod comments;
 mod photos;
 mod render;
+
+// A panic may leave a transaction open. Never reuse poisoned state.
+trait CheckedLock<T> {
+    fn checked_lock(&self) -> Result<MutexGuard<'_, T>>;
+}
+impl<T> CheckedLock<T> for Mutex<T> {
+    fn checked_lock(&self) -> Result<MutexGuard<'_, T>> {
+        self.lock()
+            .map_err(|_| fail(503, "unavailable", "服务状态异常，请稍后重试"))
+    }
+}
+
+fn isolate_request(f: impl FnOnce() -> Result<Reply>) -> Result<Reply> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(f))
+        .unwrap_or_else(|_| Err(fail(503, "unavailable", "服务暂时不可用")))
+}
 
 fn now() -> i64 {
     Utc::now().timestamp_millis()
@@ -182,7 +201,7 @@ impl App {
         )
     }
     fn rate(&self, key: String, n: usize, ms: i64) -> Result<()> {
-        let mut limits = self.limits.lock().unwrap();
+        let mut limits = self.limits.checked_lock()?;
         let t = now();
         if limits.len() > 8192 {
             limits.retain(|_, l| l.last().is_some_and(|v| *v > t - 86400000));
@@ -257,19 +276,39 @@ fn main() -> Result<()> {
     if is_admin && args.get(1).is_some_and(|s| s == "trial-build") {
         return admin::trial_build(&app);
     }
+    let stopping = Arc::new(AtomicBool::new(false));
+    for signal in [signal_hook::consts::SIGTERM, signal_hook::consts::SIGINT] {
+        signal_hook::flag::register(signal, stopping.clone())?;
+    }
+    serve(app, port, stopping)
+}
+
+fn serve(app: Arc<App>, port: usize, stopping: Arc<AtomicBool>) -> Result<()> {
     let srv = Arc::new(
         tiny_http::Server::http(format!("127.0.0.1:{port}")).map_err(|e| anyhow::anyhow!("{e}"))?,
     );
-    if is_admin {
-        admin::start(app.clone())?
+    let mut workers = Vec::new();
+    if app.admin.is_some() {
+        workers.push(admin::start(app.clone(), stopping.clone())?);
     }
-    let mut workers = vec![];
     for _ in 0..6 {
         let a = app.clone();
         let server = srv.clone();
+        let stop = stopping.clone();
         workers.push(thread::spawn(move || {
-            for mut r in server.incoming_requests() {
-                let response = match a.handle(&mut r) {
+            while !stop.load(Ordering::Acquire) {
+                let Some(mut r) = server.recv_timeout(std::time::Duration::from_millis(200))?
+                else {
+                    continue;
+                };
+                if stop.load(Ordering::Acquire) {
+                    let _ = r.respond(reply(
+                        503,
+                        json!({"error":"shutdown","message":"服务正在停止"}),
+                    ));
+                    break;
+                }
+                let response = match isolate_request(|| a.handle(&mut r)) {
                     Ok(v) => v,
                     Err(e) => match e.downcast_ref::<Problem>() {
                         Some(p) => reply(p.0, json!({"error":p.1,"message":p.2})),
@@ -284,10 +323,62 @@ fn main() -> Result<()> {
                 };
                 let _ = r.respond(response);
             }
+            Ok(())
         }));
     }
-    for w in workers {
-        let _ = w.join();
+    drop(srv);
+    // A failed publisher must not leave an apparently healthy API accepting jobs.
+    let poisoned = || {
+        app.db.is_poisoned()
+            || app.limits.is_poisoned()
+            || app.admin.as_ref().is_some_and(admin::State::is_poisoned)
+    };
+    while !stopping.load(Ordering::Acquire)
+        && !poisoned()
+        && !workers.iter().any(thread::JoinHandle::is_finished)
+    {
+        thread::sleep(std::time::Duration::from_millis(100));
     }
+    stopping.store(true, Ordering::Release);
+    eprintln!("stopping service; waiting for active requests and publish batch");
+    let mut failed = false;
+    for worker in workers {
+        match worker.join() {
+            Ok(Ok(())) => continue,
+            Ok(Err(e)) => eprintln!("worker failed: {e:#}"),
+            Err(_) => eprintln!("worker panicked"),
+        }
+        failed = true;
+    }
+    ensure!(!poisoned(), "service state poisoned; restart required");
+    ensure!(!failed, "worker stopped unexpectedly");
     Ok(())
+}
+
+#[cfg(test)]
+mod stability_tests {
+    use super::*;
+
+    #[test]
+    fn request_panic_is_isolated_and_poisoned_state_is_rejected() {
+        let shared = Mutex::new(());
+        let result = isolate_request(|| {
+            let _guard = shared.checked_lock()?;
+            panic!("test request");
+        });
+        assert_eq!(
+            result.err().unwrap().downcast_ref::<Problem>().unwrap().0,
+            503
+        );
+        assert_eq!(
+            shared
+                .checked_lock()
+                .unwrap_err()
+                .downcast_ref::<Problem>()
+                .unwrap()
+                .0,
+            503
+        );
+        assert!(isolate_request(|| ok(json!({}))).is_ok());
+    }
 }

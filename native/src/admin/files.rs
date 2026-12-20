@@ -89,7 +89,7 @@ pub fn delete(a: &App, url: &str) -> Result<Reply> {
     let dir = a.cfg.base().join("media");
     let name = url.trim_start_matches("/media/");
     let p = path(&dir, name)?;
-    let mut db = a.db.lock().unwrap();
+    let mut db = a.db.checked_lock()?;
     let entries = library(&mut db, &dir)?;
     guard(
         entries
@@ -214,7 +214,7 @@ pub fn get(a: &App, route: &str, q: &Map) -> Result<Reply> {
         )));
     }
     if route == "media" {
-        return ok(json!({"files":library(&mut a.db.lock().unwrap(),&dir)?}));
+        return ok(json!({"files":library(&mut *a.db.checked_lock()?,&dir)?}));
     }
     if route == "deploys" {
         let b = base.join("builds");
@@ -259,7 +259,7 @@ pub fn get(a: &App, route: &str, q: &Map) -> Result<Reply> {
         prefix = format!("blog-backup-{}/", &n[5..20]);
         add_file(&mut z, &format!("{prefix}{n}"), &d.join(n))?;
     } else {
-        let mut db = a.db.lock().unwrap();
+        let mut db = a.db.checked_lock()?;
         let ids = q.get("ids");
         for row in posts::list(&mut db, false)? {
             let id = row["id"].to_string();
@@ -350,7 +350,7 @@ pub fn upload(a: &App, r: &mut Request, route: &str, q: &Map) -> Result<Reply> {
     let key = input
         .path()
         .file_name()
-        .unwrap()
+        .context("missing temporary file name")?
         .to_string_lossy()
         .to_string();
     let mode = q.get("mode").map_or("overwrite", String::as_str);
@@ -362,20 +362,22 @@ pub fn upload(a: &App, r: &mut Request, route: &str, q: &Map) -> Result<Reply> {
     )?;
     let data =
         json!({"file":key,"name":name,"mode":mode,"site":q.get("site").is_some_and(|v|v=="1")});
+    let state = a.admin.as_ref().context("admin state missing")?;
+    let mut db = a.db.checked_lock()?;
     let (_, path) = input.keep()?;
-    let res = jobs::submit(
-        a.admin.as_ref().unwrap(),
-        &mut a.db.lock().unwrap(),
-        "import",
-        data,
-    );
+    let res = jobs::submit(state, &mut db, "import", data);
     if res.is_err() {
         let _ = fs::remove_file(path);
     }
     res
 }
 pub(super) fn import(a: &App, job: &V) -> Result<V> {
-    let _media = a.admin.as_ref().unwrap().media.lock().unwrap();
+    let _media = a
+        .admin
+        .as_ref()
+        .context("admin state missing")?
+        .media
+        .checked_lock()?;
     let key = text(job, "file");
     ensure!(
         key.strip_prefix(".native-import-").is_some_and(safe),
@@ -481,7 +483,7 @@ fn read_import(a: &App, job: &V, mut input: fs::File) -> Result<V> {
     let mut added = 0;
     let mode = text(job, "mode");
     spool.rewind()?;
-    let mut db = a.db.lock().unwrap();
+    let mut db = a.db.checked_lock()?;
     db.tx(|d| {
         for (file, len) in docs {
             let mut bytes=vec![0;len];
