@@ -1,9 +1,80 @@
 use super::*;
 use fs2::FileExt;
+use std::io::Write;
 use std::os::unix::fs::symlink;
+
+fn persist(s: &State, q: &VecDeque<V>) -> Result<()> {
+    let path = s.journal.get().context("queue not initialized")?;
+    let base = path.parent().context("queue path")?;
+    let mut tmp = tempfile::NamedTempFile::new_in(base)?;
+    // Upload reports are large and not replayable. Only the publish worker owns this journal.
+    let jobs = q
+        .iter()
+        .filter(|j| {
+            j["route"].is_string() && (j["ended"].is_null() || number(j, "ended") > now() - 3600000)
+        })
+        .collect::<Vec<_>>();
+    let mut jobs = jobs.into_iter().cloned().collect::<Vec<_>>();
+    for j in &mut jobs {
+        if j["route"] == "import" && !j["ended"].is_null() {
+            j["result"]["report"] = json!([]);
+            j["input"] = V::Null;
+        }
+    }
+    serde_json::to_writer(&mut tmp, &jobs)?;
+    tmp.flush()?;
+    tmp.as_file().sync_all()?;
+    tmp.persist(path)?;
+    fs::File::open(base)?.sync_all()?;
+    Ok(())
+}
+
+fn recover(s: &State, base: &Path) -> Result<()> {
+    let path = base.join(".native-queue.json");
+    let mut q = s.queue.lock().unwrap();
+    if path.exists() {
+        ensure!(
+            !path.is_symlink() && path.metadata()?.len() < 8 << 20,
+            "invalid queue journal"
+        );
+        *q = serde_json::from_slice(&fs::read(&path)?)?;
+        ensure!(q.len() <= 256, "invalid queue length");
+        for j in q.iter_mut() {
+            ensure!(
+                j["id"].is_string()
+                    && matches!(
+                        text(j, "route"),
+                        "posts/publish"
+                            | "posts/unpublish"
+                            | "posts/trash"
+                            | "import"
+                            | "publish-all"
+                            | "site/save"
+                            | "albums/delete"
+                            | "albums/save"
+                            | "deploys/rollback"
+                    ),
+                "invalid journal job"
+            );
+            if j["state"] == "running" {
+                // A crash could have occurred on either side of COMMIT. Never replay a mutation blindly.
+                j["state"] = json!("failed");
+                j["code"] = json!("interrupted");
+                j["error"] = json!("发布时服务中断，请核对线上版本和数据库后重新提交");
+                j["ended"] = json!(now());
+            }
+        }
+    }
+    s.journal
+        .set(path)
+        .map_err(|_| anyhow::anyhow!("queue already loaded"))?;
+    persist(s, &q)
+}
+
 pub fn submit(s: &State, db: &mut Db, route: &str, mut v: V) -> Result<Reply> {
     let id = number(&v, "id").to_string();
     let mut label = match route {
+        "import" => "导入",
         "site/save" => "更新主页",
         "albums/save" => "更新图集",
         "albums/delete" => "删除图集",
@@ -39,6 +110,16 @@ pub fn submit(s: &State, db: &mut Db, route: &str, mut v: V) -> Result<Reply> {
     while q.len() >= 256 && q.front().is_some_and(|j| number(j, "ended") > 0) {
         q.pop_front();
     }
+    if !v["at"].is_null()
+        && q.iter().any(|j| {
+            j["ended"].is_null()
+                && j["route"] == route
+                && j["input"]["id"] == v["id"]
+                && j["input"]["at"] == v["at"]
+        })
+    {
+        return ok(json!({"ok":true}));
+    }
     guard(q.len() < 256, 429, "busy", "队列已满")?;
     let mut out = db.tx(|d| posts::settings(d, route, &v))?;
     if out["draft"] == true {
@@ -46,10 +127,14 @@ pub fn submit(s: &State, db: &mut Db, route: &str, mut v: V) -> Result<Reply> {
     }
     let key = token();
     out["job"] = json!(key);
-    if !route.starts_with("posts/") && route != "deploys/rollback" {
+    if !route.starts_with("posts/") && route != "deploys/rollback" && route != "import" {
         v = V::Null
     }
     q.push_back(json!({"id":key,"label":label,"state":"queued","step":0,"created":now(),"ended":null,"log":"","error":null,"code":null,"result":{},"route":route,"input":v}));
+    if let Err(e) = persist(s, &q) {
+        q.pop_back();
+        return Err(e);
+    }
     Ok(reply(202, out))
 }
 pub fn status(s: &State, id: &str) -> Result<Reply> {
@@ -67,8 +152,17 @@ pub fn status(s: &State, id: &str) -> Result<Reply> {
         .collect::<Vec<_>>());
     ok(job)
 }
-pub fn start(a: Arc<App>) {
+pub fn start(a: Arc<App>) -> Result<()> {
+    let base = a.cfg.base().canonicalize()?;
+    let lock = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(base.join(".native-worker.lock"))?;
+    lock.try_lock_exclusive()
+        .context("another admin already owns this queue")?;
+    recover(a.admin.as_ref().unwrap(), &base)?;
     thread::spawn(move || {
+        let _worker_lock = lock;
         let s = a.admin.as_ref().unwrap();
         let mut next = 0;
         loop {
@@ -98,6 +192,17 @@ pub fn start(a: Arc<App>) {
                     j["state"] = json!("running");
                     batch.push(j.clone());
                 }
+                if !batch.is_empty() {
+                    if let Err(e) = persist(s, &q) {
+                        for j in q.iter_mut().filter(|j| j["state"] == "running") {
+                            j["state"] = json!("queued")
+                        }
+                        eprintln!("queue write failed: {e}");
+                        drop(q);
+                        thread::sleep(Duration::from_secs(5));
+                        continue;
+                    }
+                }
             }
             if batch.is_empty() {
                 continue;
@@ -120,7 +225,15 @@ pub fn start(a: Arc<App>) {
                 })
             };
             progress(1, &format!("准备构建，共 {} 个任务", batch.len()));
-            let result = run(&a, &batch, progress);
+            let result = if batch[0]["route"] == "import" {
+                progress(2, "检查文档和附件");
+                files::import(&a, &batch[0]["input"]).map(|result| {
+                    update(&|j| j["result"] = result.clone());
+                    String::new()
+                })
+            } else {
+                run(&a, &batch, progress)
+            };
             if let Err(e) = &result {
                 eprintln!("build failed: {e:#}");
             }
@@ -130,7 +243,9 @@ pub fn start(a: Arc<App>) {
                     Ok(name) => {
                         j["state"] = json!("done");
                         j["step"] = json!(6);
-                        j["result"]["live"] = json!(name);
+                        if !name.is_empty() {
+                            j["result"]["live"] = json!(name);
+                        }
                         if j["route"] == "posts/publish" {
                             j["result"]["url"] = json!(format!(
                                 "{}/blog/{}/",
@@ -151,8 +266,12 @@ pub fn start(a: Arc<App>) {
                     }
                 }
             });
+            if let Err(e) = persist(s, &s.queue.lock().unwrap()) {
+                eprintln!("queue completion: {e}")
+            }
         }
     });
+    Ok(())
 }
 pub fn build_name(name: &str) -> bool {
     regex::Regex::new(r"^[0-9]{8}-[0-9]{6}-[0-9a-z]{1,12}$")
@@ -176,6 +295,25 @@ fn check(p: &V, v: &V) -> Result<()> {
         "发布前文章已改动，请重新发布",
     )
 }
+// Rehearse a migrated database without starting HTTP or the scheduled publisher.
+pub fn trial_build(a: &App) -> Result<()> {
+    let base = a.cfg.base();
+    ensure!(a.db.lock().unwrap().lite(), "trial requires SQLite");
+    for name in [
+        "live",
+        "builds",
+        ".native-queue.json",
+        ".native-worker.lock",
+    ] {
+        ensure!(
+            !base.join(name).try_exists()? && !base.join(name).is_symlink(),
+            "use a fresh isolated site directory"
+        );
+    }
+    run(a, &[json!({"route":"publish-all"})], |_, _| {})?;
+    Ok(())
+}
+
 fn run(a: &App, batch: &[V], step: impl Fn(i32, &str)) -> Result<String> {
     let cfg = &a.cfg;
     let base = cfg.base().canonicalize()?;
@@ -360,4 +498,27 @@ fn prune(dir: &Path, current: &str, keep: usize) -> Result<()> {
         let _ = fs::remove_file(path.with_extension("label"));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn restart_preserves_order_but_not_uncertain_mutations() {
+        let base = tempfile::tempdir().unwrap();
+        let s = State::default();
+        recover(&s, base.path()).unwrap();
+        let q = VecDeque::from([
+            json!({"id":"1","route":"posts/trash","state":"running"}),
+            json!({"id":"2","route":"posts/publish","state":"queued","input":{"id":7,"version":4}}),
+            json!({"id":"3","route":"publish-all","state":"queued"}),
+        ]);
+        persist(&s, &q).unwrap();
+        let next = State::default();
+        recover(&next, base.path()).unwrap();
+        let read = next.queue.lock().unwrap();
+        assert_eq!(read[0]["code"], "interrupted");
+        assert_eq!(read[1], q[1]);
+        assert_eq!(read[2], q[2]);
+    }
 }

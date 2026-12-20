@@ -4,7 +4,7 @@
 
 [实现细节](content/blog/how-this-blog-works.md) · [Docker 一键部署](#docker-一键部署) · [已有 Nginx 和 PostgreSQL](#已有-nginx-和-postgresql) · [本地预览](#本地预览) · [纯静态部署](#纯静态部署) · [部署编辑后台](docs/deploy.md) · [思源笔记](#从思源笔记发布) · [AI 周报](docs/weekly.md) · [写作指南](docs/writing.md) · [Rust 构建与性能对比](docs/engines.md)
 
-**Rust 试运行版**　[四阶段迁移与验证](docs/native.md)介绍独立镜像、原数据库兼容测试和回退步骤。下文的默认部署仍使用 Java 服务和带 Node.js 回退的构建引擎。
+**Rust 试运行版**　[四阶段迁移与验证](docs/native.md)介绍独立镜像、原数据库兼容测试和回退步骤。Rust 单机版默认选用 SQLite，已有 PostgreSQL 的站点请先做[备份和迁移演练](docs/native.md#从-postgresql-迁移到-sqlite)。新建单机站可参考 [Rust 双容器共享 SQLite](docs/native.md#单机-sqlite-演练)。正式切换请先核对[自动重启、每日备份和恢复验证](docs/native.md#生产启动与每日备份)。下文的默认部署仍使用 Java 服务和带 Node.js 回退的构建引擎。
 
 ## 功能亮点
 
@@ -23,11 +23,12 @@
 | 方式 | 文章存放位置 | 适合谁 |
 | --- | --- | --- |
 | [纯静态](#纯静态部署) | `content/blog/*.md` | 用本地编辑器写作，想把站点放在静态托管平台或 CDN 上 |
+| [Rust + SQLite](docs/native.md#单机-sqlite-演练) | 共享本机 SQLite 文件 | 单机 Nginx，独立 Rust 镜像，仍在试运行 |
 | [Java + SQLite](docs/deploy.md#sqlite) | 服务器本地文件 | 单机自托管，需要在线编辑和评论，希望少维护一个服务 |
 | [Docker Compose](#docker-一键部署) | PostgreSQL 16 | 一台服务器同时运行博客、后台、评论和数据库 |
 | [Java + PostgreSQL](docs/deploy.md#postgresql) | PostgreSQL 14+ | 需要独立管理后台和评论服务的数据库权限，或有较多并发写入 |
 
-各后台部署方式提供相同的编辑功能，默认数据库为 PostgreSQL。SQLite 的写入会排队，两个服务都能读写整个数据库文件。所有模式下，阅读已发布文章都无需实时查询数据库。
+原 Java 部署默认使用 PostgreSQL，Rust 仍兼容原来的 PostgreSQL 配置。SQLite 的写入会排队，两个服务都能读写整个数据库文件。所有模式下，阅读已发布文章都无需实时查询数据库。
 
 ## Docker 一键部署
 

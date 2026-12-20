@@ -25,3 +25,8 @@ docker run --rm --read-only --tmpfs /tmp --network none \
 if [[ -n "${PG_TEST_PORT:-}" ]]; then
   python3 test/native-compose.py
 fi
+NATIVE_COMPOSE_SQLITE=1 python3 test/native-compose.py
+if [[ "${NATIVE_MIGRATION_TEST:-}" == 1 ]]; then
+  NATIVE_ASSETS="$out/bundle/frontend" PGHOST=127.0.0.1 PGUSER=postgres \
+    PGPASSWORD="$NATIVE_TEST_PG_PASSWORD" python3 test/to-sqlite.py
+fi

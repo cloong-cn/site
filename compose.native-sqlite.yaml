@@ -1,0 +1,17 @@
+# Overlay for a disposable SQLite rehearsal. Both service configs must point
+# to /database/blog.sqlite. Never bind a database under the public site root.
+x-shared-db: &shared-db
+  group_add: ["${NATIVE_DB_GID:?set shared SQLite group}"]
+  volumes:
+    - type: bind
+      source: ${NATIVE_DB_DIR:?select the SQLite directory}
+      target: /database
+      bind: {create_host_path: false}
+services:
+  admin:
+    <<: *shared-db
+  comments:
+    <<: *shared-db
+    depends_on:
+      admin:
+        condition: service_healthy

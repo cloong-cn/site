@@ -2,6 +2,9 @@ use super::*;
 #[allow(dead_code)]
 #[path = "../../engine/src/content.rs"]
 mod content;
+mod gallery;
+mod pictures;
+mod prose;
 pub use content::parse;
 pub fn assets(cfg: &Props) -> PathBuf {
     PathBuf::from(cfg.get("native.assets", "/opt/site/frontend"))
@@ -42,12 +45,31 @@ fn link(from: &Path, to: &Path) -> Result<()> {
     }
     Ok(())
 }
-fn copy(from: &Path, to: &Path) -> Result<()> {
+fn copy(from: &Path, to: &Path, origin: &str) -> Result<()> {
     for ent in fs::read_dir(from)? {
         let e = ent?;
         let target = to.join(e.file_name());
         if e.file_type()?.is_dir() {
-            copy(&e.path(), &target)?
+            copy(&e.path(), &target, origin)?
+        } else if e.file_type()?.is_file()
+            && e.file_name() == "index.html"
+            && (from.ends_with("_admin") || from.ends_with("_trap"))
+        {
+            let html = fs::read_to_string(e.path())?;
+            let html = html
+                .replace(
+                    "<link rel=\"canonical\" href=\"/",
+                    &format!("<link rel=\"canonical\" href=\"{origin}/"),
+                )
+                .replace(
+                    "property=\"og:url\" content=\"/",
+                    &format!("property=\"og:url\" content=\"{origin}/"),
+                )
+                .replace(
+                    "property=\"og:image\" content=\"/",
+                    &format!("property=\"og:image\" content=\"{origin}/"),
+                );
+            put(&target, &html)?;
         } else if e.file_type()?.is_file() && e.file_name() != "frontend.json" {
             link(&e.path(), &target)?
         }
@@ -121,6 +143,15 @@ fn weekly(src: &str) -> String {
         .collect::<Vec<_>>()
         .join("\n")
 }
+fn modified(p: &V) -> Option<String> {
+    let raw = p["updated"].as_str().or_else(|| {
+        items(p, "extra")
+            .filter_map(V::as_str)
+            .find_map(|line| line.strip_prefix("updated:"))
+    })?;
+    let date = NaiveDate::parse_from_str(raw.trim().trim_matches(['\'', '"']), "%Y-%m-%d").ok()?;
+    (date > NaiveDate::parse_from_str(text(p, "date"), "%Y-%m-%d").ok()?).then(|| date.to_string())
+}
 fn series(v: &V) -> &str {
     if !text(v, "series").is_empty() {
         return text(v, "series");
@@ -142,21 +173,12 @@ fn markdown(v: &V, parts: &V) -> (String, String) {
     } else {
         src.to_string()
     };
-    let mut html = String::new();
     let opts = Options::ENABLE_TABLES
         | Options::ENABLE_STRIKETHROUGH
         | Options::ENABLE_FOOTNOTES
         | Options::ENABLE_TASKLISTS
         | Options::ENABLE_MATH;
-    html::push_html(&mut html, Parser::new_ext(&norm, opts));
-    let clean = ammonia::Builder::default()
-        .add_tags(["details", "summary", "sup", "section", "input"])
-        .add_tag_attributes("code", ["class"])
-        .add_tag_attributes("span", ["class"])
-        .add_tag_attributes("input", ["type", "checked", "disabled"])
-        .add_tag_attributes("img", ["loading"])
-        .clean(&html)
-        .to_string();
+    let clean = prose::render(&norm, opts);
     static H: LazyLock<Regex> = LazyLock::new(|| Regex::new("(?s)<h([23])>(.*?)</h[23]>").unwrap());
     static TAG: LazyLock<Regex> = LazyLock::new(|| Regex::new("<[^>]+>").unwrap());
     let mut links = vec![];
@@ -195,7 +217,7 @@ fn markdown(v: &V, parts: &V) -> (String, String) {
     } else {
         String::new()
     };
-    (html, orbit)
+    (prose::static_html(html), orbit)
 }
 struct Site<'a> {
     site: &'a V,
@@ -204,6 +226,7 @@ struct Site<'a> {
     root: &'a Path,
     urls: Vec<String>,
     gallery: bool,
+    pictures: pictures::Pictures,
 }
 impl Site<'_> {
     fn asset(&self, k: &str) -> String {
@@ -225,13 +248,50 @@ impl Site<'_> {
             field(self.site, "brand")
         };
         let mut head = String::new();
-        let mut desc = field(self.site, "description");
+        let summary = match path {
+            "/work/" => text(&self.site["work"], "lead").to_string(),
+            "/about/" => text(&self.site["about"], "statement").to_string(),
+            "/blog/" => text(&self.site["blog"], "lead").to_string(),
+            "/gallery/" => format!("{} 的图集", text(self.site, "name")),
+            p if p.starts_with("/blog/series/ai-weekly/") => {
+                "每周整理 AI 领域的新工具、研究与实践。".into()
+            }
+            p if p.starts_with("/blog/archive/") => {
+                format!("{} 的全部文章", text(self.site, "name"))
+            }
+            _ => String::new(),
+        };
+        let mut desc = if summary.is_empty() {
+            field(self.site, "description")
+        } else {
+            esc(&summary)
+        };
         let url = format!("{}{path}", self.origin);
         let mut img = "/og.jpg".to_owned();
         let mut kind = "website";
         let script = |file: &str| format!(r#"<script src="{}" defer></script>"#, self.asset(file));
+        if class == "album" {
+            head += &script("site-album.js")
+        }
         if !js.is_empty() {
             head += &script(js)
+        }
+        if matches!(path, "/" | "/blog/") {
+            let mut data = json!({"@context":"https://schema.org","@type":"WebSite","name":title,"url":url,"inLanguage":"zh-CN","author":{"@type":"Person","name":self.site["name"],"url":format!("{}/",self.origin)}});
+            if path == "/" {
+                data["author"]["sameAs"] = json!(items(self.site, "links")
+                    .map(|l| text(l, "href"))
+                    .filter(|s| s.starts_with("https://"))
+                    .collect::<Vec<_>>());
+            } else {
+                data["@type"] = json!("Blog");
+                data["name"] = json!(format!("{} 的博客", text(self.site, "name")));
+                data["description"] = json!(summary);
+            }
+            head += &format!(
+                r#"<script type="application/ld+json">{}</script>"#,
+                data.to_string().replace('<', "\\u003c")
+            );
         }
         if let Some(p) = post {
             kind = "article";
@@ -243,15 +303,37 @@ impl Site<'_> {
                 desc = field(p, "description")
             }
             let mut data = json!({"@context":"https://schema.org","@type":"BlogPosting","headline":title,"description":p["description"],"author":{"@type":"Person","name":self.site["name"],"url":format!("{}/",self.origin)},"mainEntityOfPage":url,"url":url,"image":format!("{}{img}",self.origin),"datePublished":p["date"],"keywords":p["tags"],"inLanguage":"zh-CN"});
+            let (section, base) = if issue(p) {
+                ("AI 周报", "/blog/series/ai-weekly/")
+            } else {
+                ("博客", "/blog/")
+            };
+            let canonical = format!("{}{}", self.origin, rel(path));
+            data["url"] = json!(canonical);
+            data["mainEntityOfPage"] = json!(canonical);
+            data["isPartOf"] = json!({"@type":"WebPage","url":canonical,"breadcrumb":{"@type":"BreadcrumbList","itemListElement":[
+                {"@type":"ListItem","position":1,"name":"首页","item":format!("{}/",self.origin)},
+                {"@type":"ListItem","position":2,"name":section,"item":format!("{}{base}",self.origin)},
+                {"@type":"ListItem","position":3,"name":title,"item":canonical}
+            ]}});
+            let tags = items(p, "tags").filter_map(V::as_str).collect::<Vec<_>>();
+            data["keywords"] = json!(tags.join(", "));
+            for tag in tags {
+                head += &format!(r#"<meta property="article:tag" content="{}">"#, esc(tag))
+            }
             if p["updated"].is_string() {
-                data["dateModified"] = p["updated"].clone()
+                data["dateModified"] = p["updated"].clone();
+                head += &format!(
+                    r#"<meta property="article:modified_time" content="{}">"#,
+                    field(p, "updated")
+                );
             }
             head += &format!(
                 r#"<meta property="article:published_time" content="{}"><script type="application/ld+json">{}</script>"#,
                 field(p, "date"),
                 data.to_string().replace('<', "\\u003c")
             );
-            if body.contains("<pre><code") {
+            if body.contains("<pre><code>") || body.contains("<pre><code class=\"language-") {
                 head += &script("admin-highlight.js")
             }
             if body.contains("class=\"math ") {
@@ -281,6 +363,16 @@ impl Site<'_> {
         } else {
             self.urls.push(path.into())
         }
+        let body = self.pictures.enhance(self.root, body)?;
+        if post.is_some() && img != "/og.jpg" {
+            if let Some(share) = self.pictures.share(self.root, &img)? {
+                head = head.replace(
+                    &format!("{}{}", self.origin, img),
+                    &format!("{}{}", self.origin, share),
+                );
+                img = share;
+            }
+        }
         let html = fill(
             text(&self.parts, "shell"),
             json!({"NAME":name,"TITLE":if path=="/"{esc(title)}else{format!("{} · {name}",esc(title))},"DESCRIPTION":desc,"URL":esc(&url),"IMAGE":esc(&format!("{}{img}",self.origin)),"CLASS":class,"BODY":body,"HEAD":head,"TYPE":kind}),
@@ -296,7 +388,21 @@ impl Site<'_> {
         let title = field(p, "title");
         let date = field(p, "date");
         let desc = field(p, "description");
+        let modified = p["updated"]
+            .as_str()
+            .map(|day| format!(r#"<span>更新于 <time datetime="{day}">{day}</time></span>"#))
+            .unwrap_or_default();
         let slug = text(p, "slug");
+        let media = if html.contains("class=\"media ") {
+            format!(r#" data-media-src="{}""#, self.asset("site-media.js"))
+        } else {
+            String::new()
+        };
+        let footer = format!(
+            r#"<div class="article-foot"><footer class="site-foot"><span>© {} {}</span><nav aria-label="页脚"><a href="/blog/">博客</a><a href="/rss.xml">RSS</a></nav></footer></div>"#,
+            Utc::now().year(),
+            field(self.site, "name")
+        );
         let comments = if p["comments"] != false {
             text(&self.parts, "comments").replace("NATIVESLUG", slug)
         } else {
@@ -321,10 +427,10 @@ impl Site<'_> {
             "/blog/"
         };
         let body = format!(
-            r#"<main id="main" class="page-main"><article class="article" data-share-src="{}" data-comments-src="{}" data-share-title="{title}" data-share-desc="{desc}" data-share-date="{date}" data-share-site="{}"><a class="back" href="{back}">← 返回列表</a>
- <div class="article-bar"><p class="article-meta"><time datetime="{date}">{date}</time><span>约 {words} 字</span><span>阅读约 {} 分钟</span></p>{}</div>
+            r#"<main id="main" class="page-main"><article class="article"{media} data-share-src="{}" data-comments-src="{}" data-share-title="{title}" data-share-desc="{desc}" data-share-date="{date}" data-share-site="{}"><a class="back" href="{back}">← 返回列表</a>
+ <div class="article-bar"><p class="article-meta"><time datetime="{date}">{date}</time>{modified}<span>约 {words} 字</span><span>阅读约 {} 分钟</span></p>{}</div>
  <h1 class="article-title" id="article-title">{title}</h1><p class="article-lead">{desc}</p><div class="article-tags">{tags}</div><p class="age-note" data-age="{date}" hidden></p>
- <div class="prose">{html}</div>{extra}<nav class="post-nav">{near}</nav>{comments}</article></main>{toc}"#,
+ <div class="prose">{html}</div>{extra}<nav class="post-nav">{near}</nav>{comments}{footer}</article></main>{toc}"#,
             self.asset("site-share.js"),
             self.asset("site-comments.js"),
             field(self.site, "name"),
@@ -386,14 +492,21 @@ fn url(base: &str, n: usize) -> String {
     }
 }
 fn pager(base: &str, n: usize, total: usize) -> String {
-    let mut out = String::from("<nav class=\"pager\">");
-    if n > 1 {
-        out += &format!(r#"<a href="{}">上一页</a>"#, url(base, n - 1))
+    if total < 2 {
+        return String::new();
     }
-    if n < total {
-        out += &format!(r#"<a href="{}">下一页</a>"#, url(base, n + 1))
-    }
-    out + "</nav>"
+    let link = |page, label| {
+        if (1..=total).contains(&page) {
+            format!(r#"<a href="{}">{label}</a>"#, url(base, page))
+        } else {
+            "<span></span>".to_string()
+        }
+    };
+    format!(
+        r#"<nav class="blog-pager" aria-label="分页">{}<span>第 {n} / {total} 页</span>{}</nav>"#,
+        link(n - 1, "上一页"),
+        link(n + 1, "下一页")
+    )
 }
 fn local(s: &str) -> bool {
     s.starts_with('/')
@@ -502,49 +615,7 @@ fn pages(site: &mut Site, all: &[V], albums: &[V]) -> Result<()> {
         "",
         None,
     )?;
-    let mut gallery = String::from("<main class=\"container subpage\"><h1>图集</h1>");
-    for album in albums {
-        let slug = text(album, "slug");
-        ensure!(safe(slug), "album slug");
-        let title = field(album, "title");
-        let path = format!("/gallery/{slug}/");
-        let mut body = format!(
-            r#"<main class="container subpage"><h1>{title}</h1><p>{}</p>"#,
-            field(album, "description")
-        );
-        let mut cover = String::new();
-        for photo in items(album, "photos").filter(|v| v["hidden"] != true) {
-            let src = text(photo, "path");
-            if !local(src) {
-                continue;
-            }
-            let picture = format!(
-                r#"<img loading="lazy" src="{}" alt="{}" style="max-width:100%">"#,
-                esc(src),
-                field(photo, "alt")
-            );
-            if cover.is_empty() || album["cover"] == src {
-                cover = picture.clone()
-            }
-            body += &format!(
-                "<figure>{picture}<figcaption>{} {}</figcaption></figure>",
-                field(photo, "date"),
-                field(photo, "note")
-            )
-        }
-        gallery += &format!(r#"<a class="album-card" href="{path}">{cover}{title}</a>"#);
-        site.page(
-            &path,
-            text(album, "title"),
-            "blog",
-            body + "</main>",
-            "",
-            None,
-        )?;
-    }
-    if !albums.is_empty() {
-        site.page("/gallery/", "图集", "blog", gallery + "</main>", "", None)?
-    }
+    gallery::pages(site, albums)?;
     let mut weeks: BTreeMap<NaiveDate, Vec<&V>> = BTreeMap::new();
     let mut tags: BTreeMap<&str, usize> = BTreeMap::new();
     let mut index = vec![];
@@ -567,8 +638,13 @@ fn pages(site: &mut Site, all: &[V], albums: &[V]) -> Result<()> {
         ]));
     }
     let index = serde_json::to_string(&index)?;
-    let key = format!("assets/posts.{}.json", &hash(index.as_bytes())[..10]);
-    put(&site.root.join(&key), &index)?;
+    let key = if all.len() > 50 {
+        let key = format!("assets/search.{}.json", &hash(index.as_bytes())[..10]);
+        put(&site.root.join(&key), &index)?;
+        format!("/{key}")
+    } else {
+        String::new()
+    };
     let tags=tags.into_iter().map(|(tag,n)|format!(r#"<button class="chip" type="button" data-tag="{}" aria-pressed="false">{} <span class="count">{n}</span></button>"#,esc(tag),esc(tag))).collect::<String>();
     let archive = "/blog/archive/";
     let count = all.len().div_ceil(50).max(1);
@@ -577,7 +653,7 @@ fn pages(site: &mut Site, all: &[V], albums: &[V]) -> Result<()> {
             + &pager(archive, i + 1, count);
         let body = fill(
             text(&site.parts, "archive"),
-            json!({"NAME":name,"INDEX":format!("/{key}"),"COUNT":all.len().to_string(),"TAGS":tags,"LIST":rows}),
+            json!({"NAME":name,"INDEX":key,"COUNT":all.len().to_string(),"TAGS":tags,"LIST":rows}),
         );
         site.page(
             &url(archive, i + 1),
@@ -605,7 +681,7 @@ fn pages(site: &mut Site, all: &[V], albums: &[V]) -> Result<()> {
     let notes = all.iter().filter(|v| !issue(v)).collect::<Vec<_>>();
     site.page(
         "/blog/",
-        "技术笔记",
+        "博客",
         "blog blog-home",
         blog_index(site, &notes, !weeks.is_empty()),
         "site-blog-home.js",
@@ -622,9 +698,14 @@ fn pages(site: &mut Site, all: &[V], albums: &[V]) -> Result<()> {
             )
         }
         body += &pager(weekly, i + 1, weeks.len().div_ceil(12));
+        let title = if i == 0 {
+            "AI 周报".to_string()
+        } else {
+            format!("AI 周报 · 第 {} 页", i + 1)
+        };
         site.page(
             &url(weekly, i + 1),
-            "AI 周报",
+            &title,
             "blog",
             body + "</div></main>",
             "",
@@ -679,12 +760,14 @@ pub fn build(
         root,
         urls: vec![],
         gallery: !albums.is_empty(),
+        pictures: Default::default(),
     };
     ensure!(
         front.join("_admin/index.html").is_file() && front.join("_trap/index.html").is_file(),
         "missing backend UI"
     );
-    copy(front, root)?;
+    site.pictures.old = prev.and_then(|p| p.canonicalize().ok());
+    copy(front, root, origin)?;
     let media_dir = match prev {
         Some(l) => l.with_file_name("media"),
         None => std::env::var_os("MEDIA_DIR")
@@ -693,14 +776,17 @@ pub fn build(
     };
     let mut seen = HashSet::new();
     media(root, &media_dir, cfg, &mut seen)?;
-    for a in albums {
-        let mut v = a.clone();
-        if let Some(photos) = v["photos"].as_array_mut() {
-            photos.retain(|p| p["hidden"] != true)
-        }
-        v["cover"] = V::Null;
-        media(root, &media_dir, &v, &mut seen)?;
+    for a in albums.iter().filter(|a| a["draft"] != true) {
+        let paths = items(a, "photos")
+            .filter(|p| p["hidden"] != true)
+            .map(|p| &p["path"])
+            .collect::<Vec<_>>();
+        media(root, &media_dir, &json!(paths), &mut seen)?;
     }
+    let albums = gallery::prepare(root, albums)?;
+    let albums = albums.as_slice();
+    site.gallery = !albums.is_empty();
+    let album_key = hash(&serde_json::to_vec(albums)?);
     let mut slugs = HashSet::new();
     for p in all.iter_mut() {
         let slug = text(p, "slug");
@@ -714,6 +800,7 @@ pub fn build(
         }
         p["tags"].as_array_mut().unwrap().retain(V::is_string);
         p["series"] = json!(series(p));
+        p["updated"] = json!(modified(p));
         if p["description"].is_null() || text(p, "description").is_empty() {
             p["description"] = json!(text(p, "body")
                 .split_whitespace()
@@ -749,6 +836,13 @@ pub fn build(
         .enumerate()
         .map(|(i, p)| wiki(text(p, "body"), i, all, &lookup, &mut backlinks))
         .collect::<Vec<_>>();
+    // Record only outgoing dependencies so that an unrelated edit can reuse the file.
+    let mut outgoing = vec![Vec::new(); all.len()];
+    for (target, sources) in backlinks.iter().enumerate() {
+        for &source in sources {
+            outgoing[source].push(target)
+        }
+    }
     let old = prev.and_then(|p| p.canonicalize().ok());
     let cache: V = old
         .as_ref()
@@ -760,15 +854,30 @@ pub fn build(
         format!(
             "{}|{}|{origin}|{cfg}|{}",
             hash(&meta),
-            hash(include_bytes!("render.rs")),
+            format!(
+                "{}{}{}{}",
+                hash(include_bytes!("render/pictures.rs")),
+                hash(include_bytes!("render.rs")),
+                hash(include_bytes!("render/prose.rs")),
+                hash(include_bytes!("render/gallery.rs"))
+            ),
             site.gallery
         )
         .as_bytes(),
     );
     let mut feed = format!(
-        r#"<?xml version="1.0" encoding="UTF-8"?><rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/"><channel><title>{}</title><link>{origin}/</link><description>{}</description>"#,
+        r#"<?xml version="1.0" encoding="UTF-8"?><rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom" xmlns:content="http://purl.org/rss/1.0/modules/content/"><channel><title>{}</title><link>{origin}/</link><description>{}</description>"#,
         field(cfg, "name"),
         field(cfg, "description")
+    );
+    let built = std::env::var("SOURCE_DATE_EPOCH")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .and_then(|sec| chrono::DateTime::from_timestamp(sec, 0))
+        .unwrap_or_else(chrono::Utc::now);
+    feed += &format!(
+        r#"<language>zh-CN</language><atom:link href="{origin}/rss.xml" rel="self" type="application/rss+xml"/><lastBuildDate>{}</lastBuildDate>"#,
+        built.to_rfc2822()
     );
     let mut reused = 0;
     for (i, p) in all.iter().enumerate() {
@@ -789,15 +898,33 @@ pub fn build(
         }
         let mut extra = related(all, &info[i], &groups, i);
         if !backlinks[i].is_empty() {
-            extra += "<section class=\"backlinks\"><h2>提到这篇的文章</h2><ul>";
+            extra += &format!(
+                r#"<section class="backlinks" aria-labelledby="backlinks-title"><h2 class="bl-title" id="backlinks-title">提到这篇的文章<span class="bl-count num">{}</span></h2><ul class="bl-list">"#,
+                backlinks[i].len()
+            );
             for &k in &backlinks[i] {
+                let date = field(&all[k], "date");
                 extra += &format!(
-                    r#"<li><a href="/blog/{}/">{}</a></li>"#,
+                    r#"<li><a class="bl-item" href="/blog/{}/"><span class="bl-head"><span class="bl-t">{}</span><time class="num" datetime="{date}">{date}</time></span></a></li>"#,
                     field(&all[k], "slug"),
                     field(&all[k], "title")
                 )
             }
             extra += "</ul></section>";
+        }
+        let mut refs = json!({});
+        for &target in &outgoing[i] {
+            let dest = &all[target];
+            let words = dest["words"]
+                .as_u64()
+                .unwrap_or_else(|| text(dest, "body").chars().count() as u64);
+            refs[text(dest, "slug")] = json!({"t":dest["title"],"s":dest["description"],"g":dest["tags"],"d":dest["date"],"m":words.div_ceil(400).max(1)});
+        }
+        if !outgoing[i].is_empty() {
+            extra += &format!(
+                r#"<script type="application/json" id="ref-data">{}</script>"#,
+                refs.to_string().replace('<', "\\u003c")
+            );
         }
         let mut stable = p.clone();
         stable["body"] = json!(bodies[i]);
@@ -816,14 +943,54 @@ pub fn build(
                 stable.as_object_mut().context("post")?.remove(k);
             }
         }
-        let key = hash(format!("{prefix}{stable}{near}{extra}").as_bytes());
-        let reuse = cache[slug] == key && old.as_ref().is_some_and(|d| d.join(&path).is_file());
+        let embedded = if bodies[i].contains("::gallery[") {
+            album_key.as_str()
+        } else {
+            ""
+        };
+        let key = hash(format!("{prefix}{stable}{near}{extra}{embedded}").as_bytes());
+        site.pictures.files.clear();
+        let assets = items(&cache[slug], "files")
+            .filter_map(V::as_str)
+            .collect::<Vec<_>>();
+        let reuse = cache[slug]["key"] == key
+            && old.as_ref().is_some_and(|d| {
+                d.join(&path).is_file()
+                    && assets
+                        .iter()
+                        .all(|name| safe(name) && d.join("assets").join(name).is_file())
+            });
         let (html, toc) = if !reuse || i < 30 {
-            markdown(&stable, &site.parts)
+            let (html, toc) = markdown(&stable, &site.parts);
+            static LINK: LazyLock<Regex> =
+                LazyLock::new(|| Regex::new(r#"<a href="/blog/([^/"]+)/"#).unwrap());
+            let html = if outgoing[i].is_empty() {
+                html
+            } else {
+                LINK.replace_all(&html, |c: &regex::Captures| {
+                    let slug = percent_encoding::percent_decode_str(&c[1]).decode_utf8_lossy();
+                    if let Some(&target) = lookup.get(slug.as_ref()) {
+                        let key = text(&all[target], "slug");
+                        if refs.get(key).is_some() {
+                            return format!(r#"<a data-ref="{}" href="/blog/{}/"#, esc(key), &c[1]);
+                        }
+                    }
+                    c[0].to_string()
+                })
+                .into_owned()
+            };
+            (gallery::embed(html, albums), toc)
         } else {
             Default::default()
         };
         if let Some(dir) = old.as_ref().filter(|_| reuse) {
+            for name in assets {
+                let target = root.join("assets").join(name);
+                if !target.is_file() {
+                    link(&dir.join("assets").join(name), &target)?
+                }
+                site.pictures.files.push(name.into());
+            }
             for ext in ["", ".br", ".gz"] {
                 let rel = format!("{path}{ext}");
                 if dir.join(&rel).is_file() {
@@ -835,7 +1002,7 @@ pub fn build(
         } else {
             site.article(p, &near, &html, &toc, &extra)?
         }
-        keys[slug] = json!(key);
+        keys[slug] = json!({"key":key,"files":site.pictures.files});
         let href = format!("{origin}/blog/{}/", rel(slug));
         if i < 30 {
             let date = NaiveDate::parse_from_str(text(p, "date"), "%Y-%m-%d")?
@@ -843,7 +1010,11 @@ pub fn build(
                 .unwrap()
                 .and_utc()
                 .to_rfc2822();
-            feed+=&format!("<item><title>{}</title><link>{href}</link><guid>{href}</guid><pubDate>{date}</pubDate><description>{}</description><content:encoded>{}</content:encoded></item>",field(p,"title"),field(p,"description"),esc(&html.replace("src=\"/",&format!("src=\"{origin}/")).replace("href=\"/",&format!("href=\"{origin}/"))))
+            let categories = items(p, "tags")
+                .filter_map(V::as_str)
+                .map(|tag| format!("<category>{}</category>", esc(tag)))
+                .collect::<String>();
+            feed+=&format!("<item><title>{}</title><link>{href}</link><guid isPermaLink=\"true\">{href}</guid><pubDate>{date}</pubDate><description>{}</description><content:encoded>{}</content:encoded>{categories}</item>",field(p,"title"),field(p,"description"),esc(&html.replace("src=\"/",&format!("src=\"{origin}/")).replace("href=\"/",&format!("href=\"{origin}/"))))
         }
         for alias in items(p, "aliases").filter_map(V::as_str) {
             if alias == slug {
@@ -867,11 +1038,28 @@ pub fn build(
     let mut xml = String::from(
         r#"<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">"#,
     );
+    let dates: HashMap<_, _> = all
+        .iter()
+        .map(|p| {
+            (
+                format!("/blog/{}/", text(p, "slug")),
+                p["updated"].as_str().unwrap_or(text(p, "date")),
+            )
+        })
+        .collect();
+    let latest = dates.values().copied().max();
     for path in site.urls {
-        xml += &format!("<url><loc>{origin}{}</loc></url>", rel(&path))
+        let date = match path.as_str() {
+            "/" | "/blog/" | "/blog/archive/" | "/blog/series/ai-weekly/" => latest,
+            _ => dates.get(&path).copied(),
+        };
+        let lastmod = date
+            .map(|d| format!("<lastmod>{d}</lastmod>"))
+            .unwrap_or_default();
+        xml += &format!("<url><loc>{origin}{}</loc>{lastmod}</url>", rel(&path))
     }
     put(&root.join("sitemap.xml"), &(xml + "</urlset>"))?;
-    put(&root.join("robots.txt"),&format!("User-agent: *\nAllow: /\nDisallow: /_admin/\nDisallow: /_trap/\nSitemap: {origin}/sitemap.xml\n"))?;
+    put(&root.join("robots.txt"),&format!("User-agent: *\nAllow: /\nDisallow: /admin/\nDisallow: /_admin/\nDisallow: /_trap/\nSitemap: {origin}/sitemap.xml\n"))?;
     if prev.is_some() {
         fs::write(manifest(root), keys.to_string())?;
     }
@@ -907,8 +1095,12 @@ pub fn cli() -> Result<()> {
     } else {
         vec![]
     };
-    albums.retain(|v| v["draft"] != true);
+
     fs::create_dir(&out).context("output must be new")?;
+    let dir = std::env::var_os("GALLERY_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| input.join("gallery"));
+    gallery::folders(&dir, &out, &mut albums)?;
     build(
         &front,
         &out,
@@ -984,7 +1176,7 @@ fn blog_index(site: &Site, notes: &[&V], issues: bool) -> String {
     }
     if notes.len() > 1 {
         rows = format!(
-            r#"<section class="bh-recent"><header class="bh-sec-head"><h2>最近更新</h2><a class="text-link" href="/blog/archive/" data-all-posts>全部文章 →</a></header><nav class="topics"><a href="/blog/archive/" data-topic="" aria-current="true">全部</a>{filters}</nav><ol class="post-list">{rows}</ol><span class="sr-only" role="status" data-filter-status></span></section>"#
+            r#"<section class="bh-recent" aria-labelledby="bh-recent"><header class="bh-sec-head"><h2 id="bh-recent">最近更新</h2><a class="text-link" href="/blog/archive/" data-all-posts>全部文章 →</a></header><nav class="topics"><a href="/blog/archive/" data-topic="" aria-current="true">全部</a>{filters}</nav><ol class="post-list">{rows}</ol><span class="sr-only" role="status" data-filter-status></span></section>"#
         )
     } else {
         rows = "<a href=\"/blog/archive/\">全部文章 →</a>".into()
@@ -1021,10 +1213,15 @@ fn related(all: &[V], info: &V, groups: &[Vec<usize>], i: usize) -> String {
     }
     if let Some(v) = info[2].as_array().filter(|v| !v.is_empty()) {
         out += &format!(
-            r#"<section class="related"><h2>相关文章</h2><ul>{}</ul></section>"#,
+            r#"<section class="related" aria-labelledby="related-title"><h2 class="bl-title" id="related-title">相关文章</h2><ul class="rel-list">{}</ul></section>"#,
             v.iter()
                 .filter_map(V::as_u64)
-                .map(|id| item(id as usize))
+                .map(|id| {
+                    let p=&all[id as usize];
+                    let date=field(p,"date");
+                    let tags=items(p,"tags").filter_map(V::as_str).map(esc).collect::<Vec<_>>().join(" · ");
+                    format!(r#"<li><a class="rel-item" href="/blog/{}/"><span class="rel-t">{}</span><span class="rel-d">{}</span><span class="rel-m"><time class="num" datetime="{date}">{date}</time><span>{tags}</span></span></a></li>"#,field(p,"slug"),field(p,"title"),field(p,"description"))
+                })
                 .collect::<String>()
         )
     }

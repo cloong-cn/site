@@ -35,7 +35,10 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: 24
+      - run: sudo apt-get update && sudo apt-get install -y libavif-bin
       - run: npm install --omit=dev --no-audit --no-fund
+      - name: Test SQLite backup and isolated restore
+        run: python3 test/sqlite-backup.py
       - name: Prepare disposable PostgreSQL 15 database
         env:
           PGPASSWORD: test-fixture-only
@@ -45,6 +48,8 @@ jobs:
       - name: Test both databases and build minimal runtime image
         env:
           PG_TEST_PORT: 5432
+          NATIVE_MIGRATION_TEST: "1"
+          NATIVE_TEST_PG_PASSWORD: test-fixture-only
           NATIVE_FIXTURE_PASSWORD: native-test
         run: bash native/native-bundle.sh
       - name: Publish independent native image

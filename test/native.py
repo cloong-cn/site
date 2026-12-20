@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import secrets
 import socket
+import shutil
 import subprocess
 import tempfile
 import time
@@ -79,17 +80,43 @@ def bench(root, count, proc):
     monitor = Path(f"/proc/{proc.pid}/status")
     generate = run_path("test/publish-bench.py")["generate"]
     path = generate(root, count)
-    db = sqlite3.connect(root / "site.db")
+    if pg:
+        import psycopg
+        db = psycopg.connect(host="127.0.0.1", port=int(pg), dbname="blog",
+                             user="blog_admin", password=os.environ["NATIVE_FIXTURE_PASSWORD"])
+        if db.execute("SELECT count(*) FROM post").fetchone()[0]:
+            raise RuntimeError("PostgreSQL benchmark needs an empty disposable database")
+    else:
+        db = sqlite3.connect(root / "site.db")
+    rows = []
     for n in range(count):
         s = (path / f"post-{n}.md").read_text()
         _, title, date, tags, _, body = s.split("\n", 5)
         fields = (f"post-{n}", title[7:], date[6:], json.dumps(tags[7:-1].split(", ")), body)
+        if pg:
+            rows.append(fields)
+            continue
         pid = db.execute("INSERT INTO post(slug,title,date,tags,body) VALUES (?,?,?,?,?)", fields).lastrowid
         rev = db.execute("INSERT INTO post_revision(post_id,kind,slug,title,date,tags,body,description,cover,comments,extra,words) VALUES (?,'publish',?,?,?,?,?,'','',1,'[]',1100)", (pid,*fields)).lastrowid
         db.execute("UPDATE post SET published_revision=? WHERE id=?", (rev,pid))
+    if pg:
+        with db.cursor().copy("COPY post(slug,title,date,tags,body) FROM STDIN") as copy:
+            for row in rows:
+                copy.write_row(row)
+        db.execute("""INSERT INTO post_revision(post_id,kind,slug,title,date,tags,body,description,cover,comments,extra,words)
+                    SELECT id,'publish',slug,title,date,tags,body,'','',true,'[]',1100 FROM post""")
+        db.execute("UPDATE post p SET published_revision=r.id FROM post_revision r WHERE p.id=r.post_id")
+        if db.execute("SELECT slug FROM post WHERE id=1").fetchone()!=("post-0",):
+            raise RuntimeError("Expected fresh fixture identity sequence")
     db.commit()
+    if pg:
+        print("PG database bytes", db.execute("SELECT pg_database_size(current_database())").fetchone()[0], flush=True)
+    else:
+        db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        print("SQLite database bytes", (root / "site.db").stat().st_size, flush=True)
     db.close()
-    for mode in ["full","single"]:
+    del rows
+    for mode in ["full"] + ["single"] * int(os.getenv("NATIVE_REPEATS", "1")):
         if mode == "single":
             old = (root / "live/blog/post-1/index.html").stat().st_ino
             p = call("posts/get?id=1")
@@ -157,13 +184,17 @@ native.assets={front}
     call("login", login, 401)
     assert call("me")["ready"]
     if os.getenv("NATIVE_BENCH"):
-        assert not pg
         return bench(root, int(os.environ["NATIVE_BENCH"]), admin_process)
     call("posts/save", {}, 403, expected_origin="https://other.test")
-    post = dict(slug=slug, title="原始文章", date="2026-01-01", tags=["技术"],
+    post = dict(slug=slug, title="原始文章", extra=["updated: 2026-02-03"], date="2026-01-01", tags=["技术"],
                 body="## 一\n\n正文\n\n## 二\n\n<script>alert(1)</script>")
     saved = call("posts/save", post)
     pid = saved["id"]
+    saved = call("posts/save", dict(post, **saved, body="自动保存"))
+    saved = call("posts/save", dict(post, **saved))
+    history = call("posts/revisions?id=" + str(pid))["revisions"]
+    assert len(history) == 1
+    assert call("posts/revision?id=" + str(history[0]["id"]))["body"] == post["body"]
     call("posts/save", dict(post, id=pid, version=99), 409)
     call("posts/publish", dict(id=pid, version=42), 409)
     first = job(call("posts/publish", saved, 202))["live"]
@@ -171,8 +202,16 @@ native.assets={front}
     html = file.read_text()
     assert "data-comments " in html and "orbit-caption" in html and "<script>alert(1)" not in html
     assert "BlogPosting" in html and "@@" not in html
-    for item in ["rss.xml", "sitemap.xml"]:
-        ElementTree.parse(root / "live" / item)
+    assert "BreadcrumbList" in html and "article:tag" in html and "article-foot" in html
+    assert '"@type":"WebSite"' in (root / "live/index.html").read_text()
+    assert '"@type":"Blog"' in (root / "live/blog/index.html").read_text()
+    assert 'article:modified_time' in html and '"dateModified":"2026-02-03"' in html
+    rss = ElementTree.parse(root / "live/rss.xml")
+    assert rss.findtext("channel/item/category") == "技术"
+    assert rss.find("channel/{http://www.w3.org/2005/Atom}link").get("href") == origin + "/rss.xml"
+    urls = ElementTree.parse(root / "live/sitemap.xml")
+    dates = {u.findtext("{*}loc"): u.findtext("{*}lastmod") for u in urls.getroot()}
+    assert dates[origin + "/blog/" + slug + "/"] == "2026-02-03"
     call("/api/comments", dict(post=slug, name="访客", content="留言", t=10000), 202)
     assert call("/api/comments?post=" + slug)["count"] == 0
     c = next(c for c in call("comments/list")["comments"] if c["post"] == slug)
@@ -207,6 +246,8 @@ def more(root, post, pid):
     call("sources/enable", {"id": "config"})
     call("ingest/draft", data, 200, push)
     daily = dict(id=slug, date="2026-06-01", subject="AI 周报", body="新闻")
+    call("import/ai-weekly", dict(daily, publish=True), 400, weekly)
+    call("import/ai-weekly", dict(daily, subject="字"*251), 400, weekly)
     call("import/ai-weekly", daily, 201, weekly)
     assert call("import/ai-weekly", daily, 200, weekly)["status"] == "duplicate"
     other = call("posts/get?id=" + str(draft["id"]))
@@ -215,6 +256,8 @@ def more(root, post, pid):
     export = call("export?ids=" + str(pid), raw=True)
     assert "posts/" + slug + "-new.md" in zipfile.ZipFile(io.BytesIO(export)).namelist()
     assert job(call("import?name=copy.zip&mode=copy", export, 202))["added"] == 1
+    assert call("files/images/demo-1.jpg", raw=True) == (front / "images/demo-1.jpg").read_bytes()
+    call("files/images/%2e%2e/og.jpg", status=404)
     upload = call("upload", Path("src/public/apple-touch-icon.png").read_bytes())
     assert upload["path"] == call("media")["files"][0]["path"]
     assert call("files/thumb" + upload["path"], raw=True)
@@ -228,17 +271,63 @@ def more(root, post, pid):
         prefix = "blog-backup-20260101-010101/"
         assert z.read(prefix + snapshot.name) == snapshot.read_bytes()
         assert z.read(prefix + upload["path"][1:]) == (root / upload["path"][1:]).read_bytes()
+    # Safe static SVG is normalized. Active or external content must never be hosted.
+    svg = b'<svg xmlns="http://www.w3.org/2000/svg" width="20" height="10"><rect width="20" height="10" fill="#123456"/></svg>'
+    vector = call("upload", svg)
+    assert vector["path"].endswith(".svg")
+    for unsafe in [b'<svg onload="alert(1)"/>', b'<svg><script>alert(1)</script></svg>',
+                   b'<svg><image href="https://example.org/"/></svg>', b'<svg><path fill="url(https://example.org/a)"/></svg>']:
+        call("upload", unsafe, 400)
+    gif = base64.b64decode("R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==")
+    assert call("upload", gif)["path"].endswith(".gif")
+    if shutil.which("avifenc"):
+        avif = root / "input.avif"
+        subprocess.run(["avifenc","-j","1","-s","9","src/public/apple-touch-icon.png",str(avif)],check=True,stdout=subprocess.DEVNULL)
+        assert call("upload", avif.read_bytes())["width"] > 0
+    archive = io.BytesIO()
+    with zipfile.ZipFile(archive,"w") as z:
+        z.writestr("notes/note.md", "---\ntitle: 思源附件\n---\n\n![图](assets/my%20image.png)")
+        z.write("src/public/apple-touch-icon.png", "notes/assets/my image.png")
+    note = job(call("import?name=notes.zip&mode=copy",archive.getvalue(),202))["report"][0]
+    assert upload["path"] in call("posts/get?id="+str(note["id"]))["body"]
     site = call("site")
     site["data"]["name"] = "新主页"
     job(call("site/save", site, 202))
     assert "新主页" in (root / "live/index.html").read_text()
-    al = dict(slug=slug, draft=False, data=dict(title="图集", photos=[upload]))
+    hidden = call("upload", Path("src/public/images/demo-1.jpg").read_bytes())
+    al = dict(slug=slug, draft=False, data=dict(title="图集", timeline="month",
+              days={"2026-05": "五月"}, cover=hidden["path"],
+              photos=[dict(upload, date="2026-05-02"), dict(hidden, hidden=True)]))
+    call("albums/save", dict(al, data=dict(al["data"], photos=[vector])), 400)
     album = call("albums/save", al, 202)
     job(album)
-    assert (root / "live/gallery" / slug / "index.html").exists()
+    gallery = (root / "live/gallery" / slug / "index.html").read_text()
+    assert 'id="d-2026-05"' in gallery and "五月" in gallery and "album-photo" in gallery
+    assert hidden["path"] not in gallery and not (root / "live" / hidden["path"][1:]).exists()
+    embed = call("posts/save", dict(post, slug=slug+"-embed", body="::gallery["+slug+"]{show=1}"))
+    job(call("posts/publish", embed, 202))
+    embedded = root / ("live/blog/" + slug + "-embed/index.html")
+    assert "album-embed" in embedded.read_text() and upload["path"] in embedded.read_text()
+    al["data"]["title"] = "新图集"
+    job(call("albums/save", dict(al, id=album["id"], version=album["version"]), 202))
+    assert "新图集" in embedded.read_text()
     assert (root / "live" / upload["path"][1:]).exists()
     call("media/delete", {"path": upload["path"]}, 409)
     job(call("albums/delete", {"id": album["id"]}, 202))
+    assert "album-embed" not in embedded.read_text()
+    card = call("posts/save", dict(post, slug=slug+"-photos", cover=hidden["path"],
+                                   body="![预览](" + hidden["path"] + ")"))
+    job(call("posts/publish", card, 202))
+    rendered = (root / "live/blog" / (slug+"-photos") / "index.html").read_text()
+    assert 'image/webp' in rendered and '/assets/share-' in rendered
+    if shutil.which("avifenc"):
+        assert 'image/avif' in rendered
+    picture = next((root / "live/assets").glob("img-*.webp"))
+    inode = picture.stat().st_ino
+    job(call("publish-all", {}, 202))
+    assert picture.stat().st_ino == inode
+    # The next container test reuses PostgreSQL with a fresh media directory.
+    job(call("posts/unpublish", dict(id=card["id"]), 202))
     before = (root / "live").resolve()
     bad = call("posts/save", dict(post, slug=slug+"-bad", body="![](/media/2026/aaaaaaaaaaaaaaaa.jpg)"))
     job(call("posts/publish", bad, 202), "failed")
@@ -246,7 +335,13 @@ def more(root, post, pid):
     assert call("posts/get?id=" + str(bad["id"]))["state"] == "draft"
     job(call("posts/unpublish", dict(id=pid), 202))
     call("posts/trash", dict(id=pid))
+    trashed = call("posts/get?id=" + str(pid))
+    rival = call("posts/save", dict(post, slug=trashed["slug"]))
+    call("posts/restore", dict(id=pid), 409)
+    call("posts/trash", dict(id=rival["id"]))
     call("posts/restore", dict(id=pid))
+    assert call("posts/get?id=" + str(pid))["version"] == trashed["version"] + 1
+    call("posts/save", dict(post, id=pid, version=trashed["version"]), 409)
     call("posts/schedule", dict(id=pid, at=int(time.time() * 1000 + 3600000)))
     assert call("posts/get?id=" + str(pid))["publishAt"]
     call("posts/schedule", dict(id=pid, at=0))

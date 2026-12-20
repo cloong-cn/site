@@ -114,6 +114,7 @@ pub fn handle(app: &App, r: &mut Request, path: &str, q: &Map) -> Result<Reply> 
             Response::from_data(data)
         };
         return Ok(res
+            .boxed()
             .with_header(header("ETag", &tag))
             .with_header(header("Cache-Control", "no-cache"))
             .with_header(header("Content-Type", "application/json; charset=utf-8")));

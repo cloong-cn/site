@@ -6,10 +6,11 @@ use base64::{
 use std::{collections::VecDeque, time::Duration};
 use subtle::ConstantTimeEq;
 mod files;
+pub(crate) use files::decode;
 mod ingest;
 mod jobs;
 mod posts;
-pub use jobs::start;
+pub use jobs::{start, trial_build};
 #[derive(Default)]
 pub struct State {
     sessions: Mutex<HashMap<String, i64>>,
@@ -17,6 +18,7 @@ pub struct State {
     sources: Mutex<()>,
     // Limit the number of concurrent full-size image decodes and ZIP buffers.
     media: Mutex<()>,
+    journal: std::sync::OnceLock<PathBuf>,
     queue: Mutex<VecDeque<V>>,
 }
 fn token() -> String {
@@ -254,7 +256,7 @@ pub fn handle(a: &App, s: &State, r: &mut Request, path: &str, q: &Map) -> Resul
             "comments/summary" => ok(db.one("SELECT count(*) AS pending FROM comment WHERE status='pending'", &[])?),
             "comments/list" => {
                 let before = q.get("before").and_then(|n| n.parse::<i64>().ok()).filter(|i| *i > 0).unwrap_or(i64::MAX);
-                ok(json!({"comments":db.q(r#"SELECT c.id,c.post,c.parent_id AS parent,p.author_name AS "parentName",c.author_name AS name,c.email,c.website AS url,c.content,c.status,c.is_owner AS owner,c.ip_hash AS ip,c.user_agent AS agent,@ms(c.created_at) AS at FROM comment c LEFT JOIN comment p ON p.id=c.parent_id WHERE ($1='all' OR c.status=$1) AND c.id<$2::bigint ORDER BY c.id DESC LIMIT 100"#,&[q.get("status").map_or("pending",String::as_str),&before.to_string()])?}))
+                ok(json!({"comments":db.q(r#"SELECT c.id,c.post,c.parent_id AS parent,p.author_name AS "parentName",c.author_name AS name,c.email,c.website AS url,c.content,c.status,c.is_owner AS owner,c.ip_hash AS ip,c.user_agent AS agent,@ms(c.created_at) AS at FROM comment c LEFT JOIN comment p ON p.id=c.parent_id WHERE ($1='all' OR c.status=$1) AND c.id<$2::bigint ORDER BY c.id DESC LIMIT 50"#,&[q.get("status").map_or("pending",String::as_str),&before.to_string()])?}))
             }
             "security" => {
                 let mut stats = db.one("SELECT count(*) FILTER (WHERE @ms(at)>$1::bigint) AS day,count(*) FILTER (WHERE kind='login' AND @ms(at)>$1::bigint) AS logins,count(*) AS total FROM trap_hit", &[&(now() - 86400000).to_string()])?;
@@ -276,7 +278,14 @@ pub fn handle(a: &App, s: &State, r: &mut Request, path: &str, q: &Map) -> Resul
     let v = if matches!(route, "publish-all" | "security/clear") {
         json!({})
     } else {
-        input(r, 2500000)?
+        input(
+            r,
+            if route == "albums/save" {
+                4 << 20
+            } else {
+                2500000
+            },
+        )?
     };
     if route.starts_with("sources/") {
         if matches!(route, "sources/create" | "sources/rotate") {
@@ -293,6 +302,12 @@ pub fn handle(a: &App, s: &State, r: &mut Request, path: &str, q: &Map) -> Resul
             let path = text(photo, "path")
                 .strip_prefix("/media/")
                 .ok_or_else(|| fail(400, "album", "照片路径无效"))?;
+            guard(
+                !path.ends_with(".svg"),
+                400,
+                "album",
+                "图集不支持 SVG，请使用位图",
+            )?;
             files::path(&cfg.base().join("media"), path)?;
         }
     }
@@ -312,7 +327,7 @@ pub fn handle(a: &App, s: &State, r: &mut Request, path: &str, q: &Map) -> Resul
             return ok(json!({"ok":true,"publishAt":at}));
         }
         "posts/restore" => {
-            db.one("UPDATE post SET deleted_at=NULL WHERE id=$1::bigint AND deleted_at IS NOT NULL RETURNING id", &[&id])?;
+            db.tx(|d| posts::restore(d, &id))?;
         }
         "posts/purge" => {
             db.one("DELETE FROM post WHERE id=$1::bigint AND deleted_at IS NOT NULL AND published_revision IS NULL RETURNING id", &[&id])?;

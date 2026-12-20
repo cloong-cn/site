@@ -38,6 +38,18 @@ fn arr(v: &V, k: &str) -> Vec<String> {
 pub fn valid(slug: &str) -> bool {
     safe(slug) && slug.starts_with(char::is_alphanumeric) && !slug.eq_ignore_ascii_case("archive")
 }
+fn available(db: &mut Db, id: &str, slug: &str) -> Result<()> {
+    guard(db.q("SELECT p.id FROM post p LEFT JOIN post_revision r ON p.published_revision=r.id WHERE p.id<>$1::bigint AND p.deleted_at IS NULL AND (p.slug=$2 OR r.slug=$2)", &[id, slug])?.is_empty(), 409, "slug_taken", "地址已占用")
+}
+
+pub fn restore(db: &mut Db, id: &str) -> Result<()> {
+    let old = get(db, id)?;
+    if !old["deleted"].is_null() {
+        available(db, id, text(&old, "slug"))?;
+        db.one("UPDATE post SET deleted_at=NULL,version=version+1,updated_at=@now WHERE id=$1::bigint AND deleted_at IS NOT NULL RETURNING id", &[id])?;
+    }
+    Ok(())
+}
 pub fn save(db: &mut Db, v: &V, kind: &str) -> Result<V> {
     let id = number(v, "id").to_string();
     let slug = text(v, "slug").trim();
@@ -61,7 +73,7 @@ pub fn save(db: &mut Db, v: &V, kind: &str) -> Result<V> {
         "fields",
         "请检查标题、日期及文章长度",
     )?;
-    guard(db.q("SELECT p.id FROM post p LEFT JOIN post_revision r ON p.published_revision=r.id WHERE p.id<>$1::bigint AND p.deleted_at IS NULL AND (p.slug=$2 OR r.slug=$2)", &[&id, slug])?.is_empty(), 409, "slug_taken", "地址已占用")?;
+    available(db, &id, slug)?;
     guard(
         cover.is_empty()
             || (!cover.contains("..")
@@ -148,6 +160,18 @@ pub fn save(db: &mut Db, v: &V, kind: &str) -> Result<V> {
     Ok(saved)
 }
 pub fn revision(db: &mut Db, id: &str, kind: &str) -> Result<String> {
+    // Match Store.revision. Never overwrite a published snapshot or cross an import.
+    if kind == "save" {
+        let rows=db.q("UPDATE post_revision SET (slug,title,date,tags,description,cover,comments,body,extra,words) =
+            (SELECT slug,title,date,tags,description,cover,comments,body,extra,words FROM post WHERE id=$1::bigint),saved_at=@now
+            WHERE id=(SELECT max(id) FROM post_revision WHERE post_id=$1::bigint)
+            AND kind='save' AND saved_at>$2::timestamp
+            AND NOT EXISTS (SELECT 1 FROM post WHERE id=$1::bigint AND published_revision=post_revision.id)
+            RETURNING id",&[id,&(now()-600_000).to_string()])?;
+        if let Some(row) = rows.first() {
+            return Ok(row["id"].to_string());
+        }
+    }
     Ok(db.one("INSERT INTO post_revision(post_id,kind,slug,title,date,tags,description,cover,comments,body,extra,words) SELECT id,$2,slug,title,date,tags,description,cover,comments,body,extra,words FROM post WHERE id=$1::bigint RETURNING id", &[id, kind])?["id"].to_string())
 }
 pub fn site(cfg: &Props, db: &mut Db) -> Result<V> {

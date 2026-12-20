@@ -140,7 +140,11 @@ fn auth(cfg: &Props, v: &V, key: &str) -> Result<usize> {
 }
 pub fn receive(a: &App, s: &State, r: &mut Request, route: &str) -> Result<Reply> {
     https(r)?;
-    a.rate(format!("push:{}", ip(r)), 10, 60000)?;
+    if route != "import/ai-weekly" {
+        a.rate(format!("push:{}", ip(r)), 10, 60000)?;
+    } else if a.cfg.get("weekly.token", "").is_empty() {
+        return Err(fail(404, "not_found", "没有这个地址"));
+    }
     let cfg = &a.cfg;
     let key = h(r, "Authorization")
         .strip_prefix("Bearer ")
@@ -164,24 +168,60 @@ pub fn receive(a: &App, s: &State, r: &mut Request, route: &str) -> Result<Reply
             "auth",
             "凭据无效",
         )?;
-        let v = input(r, 500000)?;
+        a.rate("weekly".into(), 30, 60000)?;
+        let v = input(r, 512 * 1024)?;
+        guard(
+            v.as_object().is_some_and(|o| o.len() == 4)
+                && ["id", "date", "subject", "body"]
+                    .iter()
+                    .all(|k| v[*k].is_string()),
+            400,
+            "fields",
+            "仅接收字符串 id、date、subject、body",
+        )?;
+        let bidi = regex::Regex::new(r"[\u202A-\u202E\u2066-\u2069\u200E\u200F]")?;
+        let subject = regex::Regex::new(r"[\x00-\x20\x7f]+")?
+            .replace_all(&bidi.replace_all(text(&v, "subject"), ""), " ")
+            .trim()
+            .to_string();
+        let body = text(&v, "body")
+            .replace("\r\n", "\n")
+            .replace('\r', "\n")
+            .replace('\t', " ");
+        let body = bidi.replace_all(&body, "");
+        let body = regex::Regex::new(r"[\x00-\x09\x0b-\x1f\x7f]")?.replace_all(&body, "");
+        let body = regex::Regex::new(r"[ \u00a0]+\n")?.replace_all(&body, "\n");
+        let body = regex::Regex::new(r"\n{3,}")?.replace_all(&body, "\n\n");
+        guard(
+            subject.chars().count() <= 250 && body.trim().chars().count() <= 120000,
+            400,
+            "too_long",
+            "周报内容过长",
+        )?;
         let date = text(&v, "date");
         let week = chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d")
-            .map_err(|_| fail(400, "date", "日期格式无效"))?
-            .iso_week();
+            .map_err(|_| fail(400, "date", "日期格式无效"))?;
+        guard(
+            (2000..=9999).contains(&week.year()) && date == week.to_string(),
+            400,
+            "date",
+            "日期格式无效",
+        )?;
+        let week = week.iso_week();
         let year = week.year();
         let n = week.week();
         let topic = regex::Regex::new(r"(?i)^(?:Grok[ ·｜|:：-]*)?AI *周报[ ·｜|:：-]*")?
-            .replace(text(&v, "subject"), "");
+            .replace(&subject, "");
+        let topic = topic.trim();
         let body = regex::Regex::new(r"!\[([^\]\n]*)\]\([^\n)]*\)")?
-            .replace_all(text(&v, "body"), "$1")
+            .replace_all(body.trim(), "$1")
             .replace("![", "[")
             .replace('<', "&lt;")
             .replace('>', "&gt;");
         guard(
             regex::Regex::new("^[A-Za-z0-9._:@-]{1,160}$")?.is_match(text(&v, "id"))
                 && !body.trim().is_empty()
-                && !text(&v, "subject").trim().is_empty(),
+                && !subject.is_empty(),
             400,
             "fields",
             "周报内容无效",

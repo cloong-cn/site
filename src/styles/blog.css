@@ -1299,3 +1299,15 @@ a.cm-time:hover { color: var(--text-2); }
 
 .blog-pager { display: flex; align-items: center; justify-content: space-between; margin: 36px 0; font-size: 15px; color: var(--text-3); }
 .blog-pager a, .blog-pager button { color: var(--link); padding: 10px 0; }
+
+/* Syntax scopes emitted by the native static renderer. */
+.codeblock .keyword, .codeblock .storage { color: #b3449a; }
+.codeblock .string { color: #c44135; }
+.codeblock .constant, .codeblock .numeric { color: #5c58c9; }
+.codeblock .comment { color: #788277; }
+.codeblock .entity.name { color: #267582; }
+[data-theme="dark"] .codeblock .keyword, [data-theme="dark"] .codeblock .storage { color: #ff82ad; }
+[data-theme="dark"] .codeblock .string { color: #ff9889; }
+[data-theme="dark"] .codeblock .constant, [data-theme="dark"] .codeblock .numeric { color: #c6bafd; }
+[data-theme="dark"] .codeblock .entity.name { color: #81deda; }
+.prose math[display="block"] { overflow-x:auto; padding: .5em 0; }

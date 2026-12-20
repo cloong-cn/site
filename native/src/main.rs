@@ -16,6 +16,7 @@ mod db;
 use db::Db;
 mod admin;
 mod comments;
+mod photos;
 mod render;
 
 fn now() -> i64 {
@@ -109,12 +110,13 @@ impl Props {
         Ok(cfg)
     }
 }
-type Reply = Response<std::io::Cursor<Vec<u8>>>;
+type Reply = tiny_http::ResponseBox;
 fn header(k: &str, v: &str) -> Header {
     Header::from_bytes(k.as_bytes(), v.as_bytes()).expect("HTTP header")
 }
 fn bytes(status: u16, ct: &str, b: Vec<u8>) -> Reply {
     Response::from_data(b)
+        .boxed()
         .with_status_code(status)
         .with_header(header("Content-Type", ct))
         .with_header(header("Cache-Control", "no-store"))
@@ -217,7 +219,7 @@ fn main() -> Result<()> {
     }
     ensure!(
         matches!(mode, "comments" | "admin"),
-        "site-native comments|admin [check] --config FILE | build | hash-password"
+        "site-native comments|admin [check|trial-build] --config FILE | build | hash-password"
     );
     let cfg = Props::load(
         args.windows(2)
@@ -245,17 +247,21 @@ fn main() -> Result<()> {
         println!("{mode} database ok {result}");
         return Ok(());
     }
-    let srv = Arc::new(
-        tiny_http::Server::http(format!("127.0.0.1:{port}")).map_err(|e| anyhow::anyhow!("{e}"))?,
-    );
+
     let app = Arc::new(App {
         cfg,
         db: Mutex::new(db),
         limits: Default::default(),
         admin: is_admin.then(admin::State::default),
     });
+    if is_admin && args.get(1).is_some_and(|s| s == "trial-build") {
+        return admin::trial_build(&app);
+    }
+    let srv = Arc::new(
+        tiny_http::Server::http(format!("127.0.0.1:{port}")).map_err(|e| anyhow::anyhow!("{e}"))?,
+    );
     if is_admin {
-        admin::start(app.clone())
+        admin::start(app.clone())?
     }
     let mut workers = vec![];
     for _ in 0..6 {

@@ -1,7 +1,7 @@
 // Optional progressive enhancement. Text, headings and links work without scripts.
 (function () {
   'use strict';
-  if (window.SiteHighlight) document.querySelectorAll('.prose pre > code').forEach(function (code) {
+  if (window.SiteHighlight) document.querySelectorAll('.prose pre > code:not(.hljs)').forEach(function (code) {
     var lang = code.className.replace(/^language-/, '');
     code.parentNode.outerHTML = window.SiteHighlight.codeBlock(code.textContent, lang);
   });

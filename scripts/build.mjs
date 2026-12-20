@@ -650,6 +650,7 @@ async function buildAdminAssets(bundle, kdir) {
 
 async function buildAssets() {
   let css = await interFaces(root, emit);
+  if (args.has("--frontend-only")) css += await (await import("../native/fonts.mjs")).fontFaces(emit);
   await put(path.join(OUT, 'assets/fonts/OFL-Inter.txt'), await readFile(path.join(root, 'src/fonts/OFL-Inter.txt')));
   await put(path.join(OUT, 'assets/fonts/OFL-NotoSansSC.txt'), await readFile(path.join(root, 'src/fonts/source/OFL-NotoSansSC.txt')));
 

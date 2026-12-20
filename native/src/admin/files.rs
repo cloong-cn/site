@@ -1,5 +1,5 @@
 use super::*;
-use std::io::{Cursor, Write};
+use std::io::{Cursor, Seek, Write};
 use zip::{write::SimpleFileOptions, ZipWriter};
 fn names(dir: &Path) -> Result<Vec<String>> {
     if !dir.is_dir() {
@@ -104,10 +104,30 @@ pub fn delete(a: &App, url: &str) -> Result<Reply> {
     fs::rename(p, trash.join(token()))?;
     ok(json!({"ok":true}))
 }
-struct Archive(ZipWriter<Cursor<Vec<u8>>>, usize);
+struct Archive(ZipWriter<fs::File>, usize);
+fn add_file(z: &mut Archive, name: &str, path: &Path) -> Result<()> {
+    let mut file = fs::File::open(path)?;
+    let size = file.metadata()?.len();
+    guard(
+        size <= (1 << 30) - z.1 as u64,
+        413,
+        "large",
+        "导出超过 1 GiB，请使用主机备份",
+    )?;
+    z.1 += size as usize;
+    z.0.start_file(
+        name,
+        SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored),
+    )?;
+    ensure!(
+        std::io::copy(&mut Read::by_ref(&mut file).take(size), &mut z.0)? == size,
+        "file changed during export"
+    );
+    Ok(())
+}
 fn add(z: &mut Archive, name: &str, b: &[u8]) -> Result<()> {
     guard(
-        z.1 + b.len() <= 128 * 1024 * 1024,
+        z.1 + b.len() <= 1 << 30,
         413,
         "large",
         "导出太大，请使用主机备份",
@@ -115,7 +135,7 @@ fn add(z: &mut Archive, name: &str, b: &[u8]) -> Result<()> {
     z.1 += b.len();
     z.0.start_file(
         name,
-        SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored),
+        SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated),
     )?;
     z.0.write_all(b)?;
     Ok(())
@@ -124,10 +144,51 @@ pub fn get(a: &App, route: &str, q: &Map) -> Result<Reply> {
     let base = a.cfg.base();
     let dir = base.join("media");
     if let Some(file) = route.strip_prefix("files/") {
+        if let Some(name) = file.strip_prefix("images/") {
+            let missing = || fail(404, "not_found", "没有这个文件");
+            guard(
+                !name.contains("..")
+                    && !name.contains("//")
+                    && !name.starts_with('/')
+                    && regex::Regex::new(
+                        r"(?i)^[\p{L}\p{N}_./ -]{1,200}\.(jpe?g|png|webp|gif|avif|svg)$",
+                    )?
+                    .is_match(name),
+                404,
+                "not_found",
+                "没有这个文件",
+            )?;
+            let images = render::assets(&a.cfg)
+                .join("images")
+                .canonicalize()
+                .map_err(|_| missing())?;
+            let p = images.join(name).canonicalize().map_err(|_| missing())?;
+            if !p.starts_with(&images) || !p.is_file() {
+                return Err(missing());
+            }
+            let mime = match name
+                .rsplit('.')
+                .next()
+                .unwrap_or("")
+                .to_ascii_lowercase()
+                .as_str()
+            {
+                "png" => "image/png",
+                "gif" => "image/gif",
+                "svg" => "image/svg+xml",
+                "webp" => "image/webp",
+                "avif" => "image/avif",
+                _ => "image/jpeg",
+            };
+            return Ok(bytes(200, mime, fs::read(p)?).with_header(header(
+                "Content-Security-Policy",
+                "default-src 'none'; sandbox",
+            )));
+        }
         let rel = file
             .trim_start_matches("thumb/")
             .strip_prefix("media/")
-            .context("media")?;
+            .ok_or_else(|| fail(404, "not_found", "没有这个文件"))?;
         let p = path(&dir, rel)?;
         if file.starts_with("thumb/") && p.extension().is_some_and(|s| s != "svg" && s != "gif") {
             let thumb = base.join("thumbs").join(rel).with_extension("thumb.jpg");
@@ -163,8 +224,9 @@ pub fn get(a: &App, route: &str, q: &Map) -> Result<Reply> {
         let builds = names(&b)?.into_iter().filter(|x| jobs::build_name(x)).map(|n| json!({"name":n,"code":&n[16..],"label":fs::read_to_string(b.join(format!("{n}.label"))).unwrap_or_default()})).collect::<Vec<_>>();
         return ok(json!({"live":live,"builds":builds}));
     }
-    let mut z = Archive(ZipWriter::new(Cursor::new(vec![])), 0);
-    let mut selected = String::new();
+    let mut z = Archive(ZipWriter::new(tempfile::tempfile_in(&base)?), 0);
+    let mut selected = std::collections::HashSet::new();
+    let media_re = regex::Regex::new(r"/media/([0-9]{4}/[a-f0-9]{16}\.(?:jpg|png|webp|gif|svg))")?;
     let backup = route.starts_with("backups");
     let media_dir = dir;
     let mut prefix = String::new();
@@ -194,12 +256,8 @@ pub fn get(a: &App, route: &str, q: &Map) -> Result<Reply> {
             "backup",
             "找不到完整备份",
         )?;
-        ensure!(
-            d.join(n).metadata()?.len() <= 128 * 1024 * 1024,
-            "backup too large"
-        );
         prefix = format!("blog-backup-{}/", &n[5..20]);
-        add(&mut z, &format!("{prefix}{n}"), &fs::read(d.join(n))?)?;
+        add_file(&mut z, &format!("{prefix}{n}"), &d.join(n))?;
     } else {
         let mut db = a.db.lock().unwrap();
         let ids = q.get("ids");
@@ -213,33 +271,37 @@ pub fn get(a: &App, route: &str, q: &Map) -> Result<Reply> {
             ensure!(posts::valid(slug), "invalid slug");
             let md = posts::markdown(&p);
             add(&mut z, &format!("posts/{slug}.md"), md.as_bytes())?;
-            selected += &md;
+            selected.extend(media_re.captures_iter(&md).map(|c| c[1].to_string()));
         }
         if ids.is_none() {
             let site = posts::site(&a.cfg, &mut db)?["data"].to_string();
             add(&mut z, "site.json", site.as_bytes())?;
-            selected += &site;
+            selected.extend(media_re.captures_iter(&site).map(|c| c[1].to_string()));
         }
     }
     for n in files {
         if backup || selected.contains(&n) {
-            add(
-                &mut z,
-                &format!("{prefix}media/{n}"),
-                &fs::read(media_dir.join(n))?,
-            )?
+            add_file(&mut z, &format!("{prefix}media/{n}"), &media_dir.join(n))?
         }
     }
-    let archive = z.0.finish()?.into_inner();
+    let mut archive = z.0.finish()?;
+    archive.rewind()?;
     if backup {
         let _ = fs::write(base.join(".backup-downloaded"), "");
     }
-    Ok(bytes(200, "application/zip", archive).with_header(header(
-        "Content-Disposition",
-        "attachment; filename=blog.zip",
-    )))
+    Ok(Response::from_file(archive)
+        .boxed()
+        .with_header(header("Content-Type", "application/zip"))
+        .with_header(header("Cache-Control", "no-store"))
+        .with_header(header(
+            "Content-Disposition",
+            "attachment; filename=blog.zip",
+        )))
 }
-fn decode(b: &[u8]) -> Result<image::DynamicImage> {
+pub(crate) fn decode(b: &[u8]) -> Result<image::DynamicImage> {
+    if photos::avif(b) {
+        return decode(&photos::read_avif(b)?);
+    }
     let mut reader = image::ImageReader::new(Cursor::new(b)).with_guessed_format()?;
     let mut limits = image::Limits::default();
     limits.max_image_width = Some(12000);
@@ -257,51 +319,105 @@ fn decode(b: &[u8]) -> Result<image::DynamicImage> {
     Ok(img)
 }
 fn picture(base: &Path, b: &[u8]) -> Result<V> {
-    let img = decode(b)?;
-    let img = if img.width().max(img.height()) > 2560 {
-        img.thumbnail(2560, 2560)
-    } else {
-        img
-    };
-    let mut data = Cursor::new(vec![]);
-    let (fmt, ext) = if img.color().has_alpha() {
-        (image::ImageFormat::Png, "png")
-    } else {
-        (image::ImageFormat::Jpeg, "jpg")
-    };
-    img.write_to(&mut data, fmt)?;
+    let taken = photos::taken(b);
+    let (data, width, height, ext) = photos::normalize(b)
+        .map_err(|_| fail(400, "image", "不支持的图片、含活动内容的 SVG 或图片过大"))?;
     let dir = base.join("media").join(Utc::now().format("%Y").to_string());
     fs::create_dir_all(&dir)?;
-    let file = format!("{}.{ext}", &hash(data.get_ref())[..16]);
+    let file = format!("{}.{ext}", &hash(&data)[..16]);
     let target = dir.join(file);
     if !target.exists() {
         let tmp = dir.join(token());
-        fs::write(&tmp, data.into_inner())?;
+        fs::write(&tmp, data)?;
         fs::rename(tmp, &target)?;
     }
     Ok(
-        json!({"path":format!("/{}",target.strip_prefix(base)?.display()),"width":img.width(),"height":img.height()}),
+        json!({"path":format!("/{}",target.strip_prefix(base)?.display()),"width":width,"height":height,"taken":taken}),
     )
 }
 pub fn upload(a: &App, r: &mut Request, route: &str, q: &Map) -> Result<Reply> {
     if route == "upload" {
-        return ok(picture(&a.cfg.base(), &body(r, 16 << 20)?)?);
+        return ok(picture(&a.cfg.base(), &body(r, 25 << 20)?)?);
     }
-    let b = body(r, 32 << 20)?;
+    let mut input = tempfile::Builder::new()
+        .prefix(".native-import-")
+        .tempfile_in(a.cfg.base())?;
+    let size = std::io::copy(&mut r.as_reader().take((300 << 20) + 1), &mut input)?;
+    guard(size <= 300 << 20, 413, "large", "上传超过 300 MiB")?;
     let name = q.get("name").map_or("import.md", String::as_str);
+    guard(name.len() <= 512, 400, "name", "文件名太长")?;
+    input.as_file().sync_all()?;
+    let key = input
+        .path()
+        .file_name()
+        .unwrap()
+        .to_string_lossy()
+        .to_string();
+    let mode = q.get("mode").map_or("overwrite", String::as_str);
+    guard(
+        matches!(mode, "copy" | "skip" | "overwrite" | "replace"),
+        400,
+        "mode",
+        "导入方式无效",
+    )?;
+    let data =
+        json!({"file":key,"name":name,"mode":mode,"site":q.get("site").is_some_and(|v|v=="1")});
+    let (_, path) = input.keep()?;
+    let res = jobs::submit(
+        a.admin.as_ref().unwrap(),
+        &mut a.db.lock().unwrap(),
+        "import",
+        data,
+    );
+    if res.is_err() {
+        let _ = fs::remove_file(path);
+    }
+    res
+}
+pub(super) fn import(a: &App, job: &V) -> Result<V> {
+    let _media = a.admin.as_ref().unwrap().media.lock().unwrap();
+    let key = text(job, "file");
+    ensure!(
+        key.strip_prefix(".native-import-").is_some_and(safe),
+        "invalid import path"
+    );
+    let path = a.cfg.base().join(key);
+    ensure!(!path.is_symlink(), "invalid import file");
+    let input = fs::File::open(&path)?;
+    let result = read_import(a, job, input);
+    let _ = fs::remove_file(path);
+    result
+}
+fn read_import(a: &App, job: &V, mut input: fs::File) -> Result<V> {
+    let size = input.metadata()?.len();
+    let name = text(job, "name");
+    let mut spool = tempfile::tempfile_in(a.cfg.base())?;
     let mut docs = vec![];
     let mut images = Map::new();
     let mut site = None;
     if name.to_lowercase().ends_with(".zip") {
-        let mut zip = zip::ZipArchive::new(Cursor::new(b))?;
-        guard(zip.len() <= 3000, 413, "large", "文件太多")?;
-        let mut left = 64 << 20;
+        let mut zip = zip::ZipArchive::new(input)?;
+        guard(zip.len() <= 5000, 413, "large", "文件太多")?;
+        let mut left = 1024u64 << 20;
+
         for i in 0..zip.len() {
             let file = zip.by_index(i)?;
             let rel = file.enclosed_name().context("invalid zip path")?;
             let path = rel.to_string_lossy().to_string();
             let mut data = vec![];
-            file.take(left + 1).read_to_end(&mut data)?;
+            let limit = left.min(25 << 20);
+            file.take(limit + 1).read_to_end(&mut data)?;
+            guard(data.len() as u64 <= limit, 413, "large", "单个文件过大")?;
+            if matches!(
+                rel.extension()
+                    .and_then(|x| x.to_str())
+                    .unwrap_or("")
+                    .to_lowercase()
+                    .as_str(),
+                "md" | "markdown" | "json"
+            ) {
+                guard(data.len() <= 2 << 20, 413, "large", "单篇文档超过 2 MiB")?;
+            }
             guard(data.len() as u64 <= left, 413, "large", "解压后太大")?;
             left -= data.len() as u64;
             match rel
@@ -311,11 +427,14 @@ pub fn upload(a: &App, r: &mut Request, route: &str, q: &Map) -> Result<Reply> {
                 .to_lowercase()
                 .as_str()
             {
-                "md" | "markdown" => docs.push((path, String::from_utf8(data)?)),
-                "json" if rel.ends_with("site.json") && q.get("site").is_some_and(|x| x == "1") => {
+                "md" | "markdown" => {
+                    docs.push((path, data.len()));
+                    spool.write_all(&data)?;
+                }
+                "json" if rel.ends_with("site.json") && job["site"] == true => {
                     site = Some(serde_json::from_slice::<V>(&data)?)
                 }
-                "png" | "jpg" | "jpeg" | "webp" => {
+                "png" | "jpg" | "jpeg" | "webp" | "avif" | "gif" | "svg" => {
                     let p = picture(&a.cfg.base(), &data)?;
                     images.insert(path, text(&p, "path").into());
                 }
@@ -323,9 +442,29 @@ pub fn upload(a: &App, r: &mut Request, route: &str, q: &Map) -> Result<Reply> {
             }
         }
     } else {
-        docs.push((name.into(), String::from_utf8(b)?))
+        guard(size <= 2 << 20, 413, "large", "文档太大")?;
+        let mut text = String::new();
+        input.read_to_string(&mut text)?;
+        docs.push((name.into(), text.len()));
+        spool.write_all(text.as_bytes())?;
     }
-    let replace = |mut src: String| {
+    let replace = |mut src: String, doc: &str| {
+        let parent = Path::new(doc).parent().unwrap_or(Path::new(""));
+        for (path, new) in &images {
+            if let Ok(local) = Path::new(path).strip_prefix(parent) {
+                let rel = local.to_string_lossy();
+                for prefix in ["", "./"] {
+                    let original = format!("{prefix}{rel}");
+                    let encoded = original.replace(' ', "%20");
+                    for p in [original, encoded] {
+                        src = src
+                            .replace(&format!("]({p})"), &format!("]({new})"))
+                            .replace(&format!("]({p} "), &format!("]({new} "))
+                            .replace(&format!("\"{p}\""), &format!("\"{new}\""));
+                    }
+                }
+            }
+        }
         for (old, new) in &images {
             let old = old
                 .split_once("media/")
@@ -340,11 +479,15 @@ pub fn upload(a: &App, r: &mut Request, route: &str, q: &Map) -> Result<Reply> {
     };
     let mut report = vec![];
     let mut added = 0;
-    let mode = q.get("mode").map_or("overwrite", String::as_str);
+    let mode = text(job, "mode");
+    spool.rewind()?;
     let mut db = a.db.lock().unwrap();
     db.tx(|d| {
-        for (file, src) in docs {
-            let src = replace(src);
+        for (file, len) in docs {
+            let mut bytes=vec![0;len];
+            spool.read_exact(&mut bytes)?;
+            let src=String::from_utf8(bytes)?;
+            let src = replace(src,&file);
             let (mut p, body) = render::parse(&src);
             let stem = Path::new(&file).file_stem().and_then(|x| x.to_str()).unwrap_or("import");
             let mut slug = if posts::valid(text(&p, "slug")) {
@@ -390,12 +533,9 @@ pub fn upload(a: &App, r: &mut Request, route: &str, q: &Map) -> Result<Reply> {
         }
         if let Some(data) = &site {
             let base = posts::site(&a.cfg, d)?["base"].clone();
-            posts::settings(d, "site/save", &json!({"data":serde_json::from_str::<V>(&replace(data.to_string()))?,"base":base}))?;
+            posts::settings(d, "site/save", &json!({"data":serde_json::from_str::<V>(&replace(data.to_string(),"site.json"))?,"base":base}))?;
         }
         Ok(())
     })?;
-    let id = token();
-    let mut queue = a.admin.as_ref().unwrap().queue.lock().unwrap();
-    queue.push_back(json!({"id":id,"state":"done","step":6,"created":now(),"ended":now(),"label":"导入","log":"导入完成","result":{"added":added,"report":report,"site":site.is_some()}}));
-    Ok(reply(202, json!({"job":id})))
+    Ok(json!({"added":added,"report":report,"site":site.is_some()}))
 }

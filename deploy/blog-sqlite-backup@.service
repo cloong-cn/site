@@ -1,0 +1,18 @@
+[Unit]
+Description=Back up and verify blog SQLite release %f
+RequiresMountsFor=%f
+
+[Service]
+Type=oneshot
+User=blog
+Group=blog
+UMask=0077
+ExecStart=/usr/bin/python3 -I /usr/local/lib/blog/sqlite_backup.py backup %f
+TimeoutStartSec=30min
+Nice=10
+IOSchedulingClass=idle
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+ReadWritePaths=%f/database %f/backups

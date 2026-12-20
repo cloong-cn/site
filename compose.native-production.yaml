@@ -1,0 +1,12 @@
+# Apply after compose.native-sqlite.yaml only for an accepted release.
+services:
+  admin:
+    restart: unless-stopped
+    volumes:
+      - type: bind
+        source: ${NATIVE_BACKUPS:?set host backup path}
+        target: /srv/blog/backups
+        read_only: true
+        bind: {create_host_path: false}
+  comments:
+    restart: unless-stopped

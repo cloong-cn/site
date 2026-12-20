@@ -1,9 +1,10 @@
 // Compile browser bundles and static UI fragments once, without loading posts or server data.
-import { writeFile, mkdir } from 'node:fs/promises';
+import { writeFile, mkdir, readFile, readdir } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 import { layout } from '../src/templates/layout.mjs';
 import { adminPage, trapPage, shareButton, orbitNav, comments, archivePage, blogHomePage } from '../src/templates/blog.mjs';
 import { homePage } from '../src/templates/home.mjs';
-import { topNav } from '../src/templates/util.mjs';
+import { topNav, rulerNav } from '../src/templates/util.mjs';
 
 export async function frontend(config, ctx, out) {
   const cfg = { ...config, url: '', name: '@@NAME@@', brand: '@@BRAND@@', title: '@@TITLE@@',
@@ -23,7 +24,16 @@ export async function frontend(config, ctx, out) {
   const blog = (issues) => '<main' + blogHomePage(cfg, ctx, [], [], issues).body.split('<main')[1]
     .replace('<p class="empty">还没有发布技术笔记。</p>', '@@FEATURE@@')
     .replace('<div class="archive-foot">', '@@ROWS@@<div class="archive-foot">');
-  const parts = { blog: blog([]), withWeekly: blog([{}]), files: ctx.files, shell, orbit, archive: '<main' + archive, home: homePage(cfg, ctx).body,
+  const ruler = rulerNav(cfg.navSide === 'right' ? 'right' : 'left', [{href:'#album-title',title:'@@TITLE@@'}])
+    .replace('--n:1;', '--n:@@COUNT@@;').replace('<span class="ruler-pointer"', '@@TICKS@@<span class="ruler-pointer"').replace('</ol>', '@@LINKS@@</ol>');
+  // A replaced public image can keep its URL but change article srcsets and share cards.
+  const images = createHash('sha256');
+  for (const file of (await readdir(out, { recursive: true })).sort()) {
+    if (file.startsWith('images/') && /\.(jpe?g|png|webp)$/i.test(file)) {
+      images.update(file).update(await readFile(out + '/' + file));
+    }
+  }
+  const parts = { imageDigest: images.digest('hex'), ruler, blog: blog([]), withWeekly: blog([{}]), files: ctx.files, shell, orbit, archive: '<main' + archive, home: homePage(cfg, ctx).body,
     share: shareButton(), comments: comments(cfg, ctx, { slug: 'NATIVESLUG' }),
     nav: Object.fromEntries(['blog','work','about','gallery'].map(current => [current, topNav(cfg,ctx,{ current })])) };
   await writeFile(out + '/frontend.json', JSON.stringify(parts));

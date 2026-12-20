@@ -31,3 +31,10 @@ flate2="1"
 brotli="8"
 ureq="2.12"
 zip={version="2",default-features=false,features=["deflate"]}
+gif="0.13"
+roxmltree="0.21"
+kamadak-exif="0.6"
+webp={version="0.3",default-features=false}
+tempfile="3"
+latex2mathml="0.2"
+syntect={version="5.2",default-features=false,features=["default-syntaxes","regex-fancy","html"]}

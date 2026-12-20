@@ -10,7 +10,16 @@ pub enum Db {
 }
 impl Db {
     pub fn open(p: &Props) -> Result<Self> {
-        match p.get("db.engine", "postgres") {
+        // Old installations may omit db.engine but still specify PostgreSQL credentials.
+        let legacy = ["db.user", "db.host", "db.port", "db.name", "db.password"]
+            .iter()
+            .any(|k| p.0.contains_key(*k));
+        let engine = p.get("db.engine", if legacy { "postgres" } else { "sqlite" });
+        ensure!(
+            engine != "postgres" || !p.0.contains_key("db.file"),
+            "conflicting database settings"
+        );
+        match engine {
             "postgres" => {
                 let mut c = postgres::Config::new();
                 c.host(p.get("db.host", "127.0.0.1"))
@@ -27,12 +36,18 @@ impl Db {
             "sqlite" => {
                 let path = Path::new(p.required("db.file")?);
                 ensure!(path.is_absolute(), "absolute SQLite path required");
-                let c = Connection::open(path)?;
+                let existing = p.get("db.requireExisting", "false").parse::<bool>()?;
+                let c = if existing {
+                    Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)?
+                } else {
+                    Connection::open(path)?
+                };
                 c.busy_timeout(std::time::Duration::from_secs(5))?;
                 c.execute_batch("PRAGMA foreign_keys=ON;BEGIN IMMEDIATE;")?;
                 let app: i64 = c.query_row("pragma application_id", [], |r| r.get(0))?;
                 let ver: i64 = c.query_row("pragma user_version", [], |r| r.get(0))?;
-                if app == 0
+                if !existing
+                    && app == 0
                     && ver == 0
                     && c.query_row("select count(*) from sqlite_master", [], |r| {
                         r.get::<_, i64>(0)
