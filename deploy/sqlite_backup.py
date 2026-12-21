@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Online SQLite backups for one native release. Run as the blog service user."""
 import argparse
+import configparser
+import subprocess
 from contextlib import closing
 from datetime import datetime, timezone
 import fcntl
@@ -117,6 +119,70 @@ def prune(root):
         (root / "manifests" / (name + ".json")).unlink(missing_ok=True)
 
 
+# One dedicated rclone crypt remote per site. The underlying S3 credentials
+# and the crypt key are provided only to this host-side process.
+REMOTE = "blog-crypt:"
+
+
+def rclone(*args, output=False):
+    config = Path(os.environ["BLOG_R2_CONFIG"])
+    check(config.is_file() and not config.stat().st_mode & 0o077, "rclone 配置必须仅属主可读")
+    cfg = configparser.ConfigParser(interpolation=None)
+    cfg.read(config)
+    check(cfg.get("blog-crypt", "type", fallback="") == "crypt" and
+          cfg.get("blog-crypt", "filename_encryption", fallback="standard") == "standard" and
+          cfg.get("blog-crypt", "password", fallback=""), "必须配置 blog-crypt 加密存储")
+    # Do not let ambient RCLONE_* variables override the selected destination.
+    env = {k: v for k, v in os.environ.items() if not k.startswith("RCLONE_")}
+    result = subprocess.run(["rclone", "--config", str(config), "--retries", "3",
+                             "--transfers", "2", "--checkers", "3", *args],
+                            env=env, check=True, stdout=subprocess.PIPE if output else None)
+    return result.stdout
+
+
+def payload(name, manifest):
+    check(NAME.fullmatch(name), "无效的快照名")
+    paths = {"db/" + name}
+    for key, value in manifest["files"].items():
+        check(re.fullmatch("[0-9a-f]{64}", value), "无效摘要")
+        if key.startswith("media/"):
+            check(re.fullmatch(r"media/[0-9]{4}/[a-zA-Z0-9_-]+\.[a-zA-Z0-9]+", key), "无效媒体文件名")
+            paths.add(key)
+        else:
+            check(key in ("content/site.json", ".push-sources.json"), "未知的配置文件")
+            paths.add("objects/" + value)
+    return "\n".join(sorted(paths)) + "\n"
+
+
+def upload(root, name, manifest, tmp):
+    listing = tmp / "files"
+    listing.write_text(payload(name, manifest))
+    selection = ["--files-from-raw", listing, "--no-traverse"]
+    # Never sync or delete remote files. Commit the manifest last so that a
+    # partially transferred backup isn't listed as a recovery point.
+    rclone("copy", root, REMOTE, "--immutable", "--size-only", *selection)
+    rclone("check", root, REMOTE, "--download", "--one-way", "--files-from-raw", listing)
+    key = "manifests/" + name + ".json"
+    rclone("copyto", root / key, REMOTE + key, "--immutable", "--size-only")
+    check(rclone("cat", REMOTE + key, output=True) == (root / key).read_bytes(), "异机清单不一致")
+    marker = tmp / "verified"
+    marker.write_text(name + "\n")
+    marker.replace(root / "offsite.ok")
+    print("异机备份已回读校验", name)
+
+
+def remote_restore(name, destination):
+    check(NAME.fullmatch(name), "无效的快照名")
+    check(not destination.exists() and not destination.is_symlink(), "恢复必须使用新目录")
+    with tempfile.TemporaryDirectory(dir=destination.parent) as tmp:
+        root = Path(tmp)
+        manifest = json.loads(rclone("cat", REMOTE + "manifests/" + name + ".json", output=True))
+        listing = root / "files"
+        listing.write_text(payload(name, manifest))
+        rclone("copy", REMOTE, root, "--files-from-raw", listing, "--no-traverse")
+        verify(root, root / "db" / name, manifest, destination)
+
+
 def backup(release):
     root = release / "backups"
     root.mkdir(exist_ok=True)
@@ -156,6 +222,8 @@ def backup(release):
         os.link(record, root / "manifests" / (name + ".json"))
         os.link(staged, root / "db" / name)
         print("已备份", name)
+        if "BLOG_R2_CONFIG" in os.environ:
+            upload(root, name, manifest, Path(tmp))
         prune(root)
 
 
@@ -169,8 +237,21 @@ def main():
         action.add_argument("snapshot", type=Path)
         if cmd == "restore":
             action.add_argument("destination", type=Path)
+    actions.add_parser("r2-list")
+    remote = actions.add_parser("r2-restore")
+    remote.add_argument("name")
+    remote.add_argument("destination", type=Path)
     args = parser.parse_args()
-    if args.action == "backup":
+    if args.action.startswith("r2-"):
+        check(os.environ.get("BLOG_R2_CONFIG"), "请设置 BLOG_R2_CONFIG")
+    if args.action == "r2-list":
+        names = rclone("lsf", REMOTE + "manifests", "--files-only", output=True).decode()
+        for item in sorted(names.splitlines()):
+            if item.endswith(".json") and NAME.fullmatch(item[:-5]):
+                print(item[:-5])
+    elif args.action == "r2-restore":
+        remote_restore(args.name, args.destination.absolute())
+    elif args.action == "backup":
         backup(args.release.resolve())
     else:
         snapshot = args.snapshot.absolute()
@@ -183,5 +264,5 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (ValueError, OSError, sqlite3.Error, KeyError) as exc:
+    except (ValueError, OSError, sqlite3.Error, KeyError, subprocess.CalledProcessError, configparser.Error) as exc:
         raise SystemExit(f"备份或恢复检查失败。{exc}")

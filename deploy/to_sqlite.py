@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Prepare and run an isolated SQLite release without changing the PostgreSQL site."""
 import argparse
+import fcntl
 from contextlib import closing, contextmanager
 import hashlib
 import json
@@ -11,6 +12,7 @@ import shutil
 import sqlite3
 import subprocess
 
+import native_update
 from host import TABLES, digest, properties, require
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -275,10 +277,7 @@ def rollback_check(out):
 
 
 
-def containers(out, action):
-    # Config paths and the image come from the verified, root-owned release.
-    require(os.geteuid() == 0 and out.stat().st_uid == 0 and out.stat().st_mode & 0o022 == 0,
-            "请使用 root 管理受保护的迁移目录")
+def containers(out, action, image):
     record = json.loads((out / "verified.json").read_text())
     runtime = record.get("runtime")
     require(runtime, "仅镜像模式生成的目录可启动容器")
@@ -293,6 +292,12 @@ def containers(out, action):
     if action == "production" or production.exists():
         env["NATIVE_BACKUPS"] = str(out / "backups")
         cmd.extend(["-f", ROOT / "compose.native-production.yaml"])
+    if action in ("update", "revert", "recover"):
+        return native_update.update(out, cmd, env, timer, action, image)
+    state = native_update.read_state(out)
+    require(not state.get("pending"), "有未完成的更新，请先执行 recover")
+    if state.get("current"):
+        env["NATIVE_IMAGE"] = state["current"]["ref"]
     if action in ("up", "production"):
         require((out / "database/blog.sqlite").is_file(), "缺少数据库")
         if action == "production" or production.exists():
@@ -321,7 +326,8 @@ def containers(out, action):
 def main():
     os.umask(0o077)
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["prepare", "rollback-check", "up", "production", "down", "rollback"])
+    container_actions = ("up", "production", "down", "rollback", "update", "revert", "recover")
+    parser.add_argument("action", choices=["prepare", "rollback-check", *container_actions])
     parser.add_argument("directory", type=Path)
     parser.add_argument("--site", type=Path, default=Path("/srv/blog"))
     parser.add_argument("--settings", type=Path, default=Path("/etc/blog"))
@@ -333,8 +339,12 @@ def main():
     args = parser.parse_args()
     require(not args.directory.is_symlink(), "输出不能是软链接")
     out = args.directory.resolve()
-    if args.action in ("up", "production", "down", "rollback"):
-        containers(out, args.action)
+    if args.action in container_actions:
+        require(os.geteuid() == 0 and out.stat().st_uid == 0 and out.stat().st_mode & 0o022 == 0,
+                "请使用 root 管理受保护的迁移目录")
+        with (out / ".deploy-operation.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            containers(out, args.action, args.image)
     elif args.action == "rollback-check":
         rollback_check(out)
     else:
@@ -347,5 +357,5 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (OSError, RuntimeError, ValueError, sqlite3.Error, subprocess.CalledProcessError) as exc:
+    except (OSError, RuntimeError, ValueError, sqlite3.Error, subprocess.SubprocessError) as exc:
         raise SystemExit(f"未通过，请保留原服务和数据并核对差异。{exc}")

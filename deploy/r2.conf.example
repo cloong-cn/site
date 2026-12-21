@@ -1,0 +1,17 @@
+# Set up via rclone config. Never commit the populated file.
+[r2]
+type = s3
+provider = Cloudflare
+access_key_id = REPLACE_WITH_BUCKET_ACCESS_KEY_ID
+secret_access_key = REPLACE_WITH_BUCKET_SECRET_ACCESS_KEY
+endpoint = https://ACCOUNT_ID.r2.cloudflarestorage.com
+region = auto
+no_check_bucket = true
+
+[blog-crypt]
+type = crypt
+remote = r2:BUCKET_NAME/site-v1
+filename_encryption = standard
+directory_name_encryption = true
+password = REPLACE_WITH_RCLONE_OBSCURED_PASSWORD
+password2 = REPLACE_WITH_RCLONE_OBSCURED_SALT
