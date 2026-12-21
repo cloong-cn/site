@@ -4,7 +4,7 @@
 
 [实现细节](content/blog/how-this-blog-works.md) · [Docker 一键部署](#docker-一键部署) · [已有 Nginx 和 PostgreSQL](#已有-nginx-和-postgresql) · [本地预览](#本地预览) · [纯静态部署](#纯静态部署) · [部署编辑后台](docs/deploy.md) · [思源笔记](#从思源笔记发布) · [AI 周报](docs/weekly.md) · [写作指南](docs/writing.md) · [Rust 构建与性能对比](docs/engines.md)
 
-**全 Rust 镜像**　`ghcr.io/cloong-cn/site:main` 跟随全 Rust 版本。切换前的 Java 镜像固定保留在 `java-rollback`。　[四阶段迁移与验证](docs/native.md)介绍独立镜像、原数据库兼容测试和回退步骤。Rust 单机版默认选用 SQLite，已有 PostgreSQL 的站点请先做[备份和迁移演练](docs/native.md#从-postgresql-迁移到-sqlite)。新建单机站可参考 [Rust 双容器共享 SQLite](docs/native.md#单机-sqlite-演练)。正式切换请先核对[自动重启、每日备份和恢复验证](docs/native.md#生产启动与每日备份)。下文的默认部署仍使用 Java 服务和带 Node.js 回退的构建引擎。
+**全 Rust 镜像**　`ghcr.io/cloong-cn/site:main` 跟随全 Rust 版本。切换前的 Java 镜像固定保留在 `java-rollback`。　[四阶段迁移与验证](docs/native.md)介绍独立镜像、原数据库兼容测试和回退步骤。Rust 单机版默认选用 SQLite，已有 PostgreSQL 的站点请先做[备份和迁移演练](docs/native.md#从-postgresql-迁移到-sqlite)。新建单机站可参考 [Rust 双容器共享 SQLite](docs/native.md#单机-sqlite-演练)。正式切换请先核对[自动重启、每日备份和恢复验证](docs/native.md#生产启动与每日备份)。生产站可启用 [Cloudflare R2 加密备份、一键更新和失败回滚](docs/native-operations.md)。下文的默认部署仍使用 Java 服务和带 Node.js 回退的构建引擎。
 
 ## 功能亮点
 

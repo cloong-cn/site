@@ -35,10 +35,13 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: 24
-      - run: sudo apt-get update && sudo apt-get install -y libavif-bin
+      - run: sudo apt-get update && sudo apt-get install -y libavif-bin rclone
       - run: npm install --omit=dev --no-audit --no-fund
       - name: Test SQLite backup and isolated restore
-        run: python3 test/sqlite-backup.py
+        run: |
+          python3 test/sqlite-backup.py
+          python3 test/r2-backup.py
+          python3 -B test/native-update.py
       - name: Prepare disposable PostgreSQL 15 database
         env:
           PGPASSWORD: test-fixture-only
