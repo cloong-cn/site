@@ -1312,11 +1312,14 @@ a.cm-time:hover { color: var(--text-2); }
 .blog-pager button:disabled { color: var(--text-3); opacity: .5; cursor: default; }
 
 /* Syntax scopes emitted by the native static renderer. */
-.codeblock .keyword, .codeblock .storage { color: var(--x-kw); }
-.codeblock .string { color: var(--x-str); }
-.codeblock .constant, .codeblock .numeric { color: var(--x-num); }
-.codeblock .comment { color: var(--x-com); }
-.codeblock .entity.name { color: var(--x-fdecl); }
+.codeblock .hljs :is(.keyword:not(.operator), .storage, .constant.language) { color: var(--x-kw); font-weight: 600; }
+.codeblock .hljs :is(.string, .regexp) { color: var(--x-str); }
+.codeblock .hljs :is(.constant:not(.language), .numeric) { color: var(--x-num); }
+.codeblock .hljs .entity.name { color: var(--x-fdecl); }
+.codeblock .hljs :is(.support.type, .support.class, .entity.name.type, .entity.other.inherited-class) { color: var(--x-type); }
+.codeblock .hljs :is(.support.function, .variable.function, .variable.other.property) { color: var(--x-fn); }
+.codeblock .hljs .keyword.operator { color: inherit; font-weight: inherit; }
+.codeblock .hljs .comment, .codeblock .hljs .comment span { color: var(--x-com); font-weight: 400; }
 .prose math[display="block"] { overflow-x:auto; padding: .5em 0; }
 @media screen and (max-width: 640px) {
   .prose table { min-width: 560px; }

@@ -39,3 +39,6 @@ tempfile="3"
 latex2mathml="0.2"
 syntect={version="5.2",default-features=false,features=["default-syntaxes","regex-fancy","html"]}
 signal-hook="0.3"
+fontcull-klippa = "0.1.2"
+fontcull-read-fonts = "0.38"
+woofwoof = "1"

@@ -16,8 +16,8 @@ CREATE TABLE post (
   published_revision INTEGER REFERENCES post_revision(id) ON DELETE SET NULL,
   first_published_at INTEGER,
   publish_at INTEGER,
-  created_at INTEGER NOT NULL DEFAULT (round(unixepoch('subsec') * 1000)),
-  updated_at INTEGER NOT NULL DEFAULT (round(unixepoch('subsec') * 1000)),
+  created_at INTEGER NOT NULL DEFAULT ((CAST(strftime('%s','now') AS INTEGER)*1000 + CAST(substr(strftime('%f','now'),4,3) AS INTEGER))),
+  updated_at INTEGER NOT NULL DEFAULT ((CAST(strftime('%s','now') AS INTEGER)*1000 + CAST(substr(strftime('%f','now'),4,3) AS INTEGER))),
   deleted_at INTEGER
 ) STRICT;
 CREATE UNIQUE INDEX post_slug ON post(slug) WHERE deleted_at IS NULL;
@@ -29,14 +29,14 @@ CREATE TABLE post_revision (
   slug TEXT NOT NULL, title TEXT NOT NULL, date TEXT NOT NULL,
   tags TEXT NOT NULL, description TEXT NOT NULL, cover TEXT NOT NULL,
   comments INTEGER NOT NULL, body TEXT NOT NULL, extra TEXT NOT NULL, words INTEGER NOT NULL,
-  saved_at INTEGER NOT NULL DEFAULT (round(unixepoch('subsec') * 1000))
+  saved_at INTEGER NOT NULL DEFAULT ((CAST(strftime('%s','now') AS INTEGER)*1000 + CAST(substr(strftime('%f','now'),4,3) AS INTEGER)))
 ) STRICT;
 CREATE INDEX post_revision_by_post ON post_revision(post_id, id DESC);
 
 CREATE TABLE site_revision (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   data TEXT NOT NULL CHECK(json_type(data) = 'object'),
-  saved_at INTEGER NOT NULL DEFAULT (round(unixepoch('subsec') * 1000))
+  saved_at INTEGER NOT NULL DEFAULT ((CAST(strftime('%s','now') AS INTEGER)*1000 + CAST(substr(strftime('%f','now'),4,3) AS INTEGER)))
 ) STRICT;
 
 CREATE TABLE album (
@@ -45,8 +45,8 @@ CREATE TABLE album (
   data TEXT NOT NULL CHECK(json_type(data) = 'object' AND json_type(data,'$.photos') IS 'array'),
   draft INTEGER NOT NULL DEFAULT 1 CHECK(draft IN (0,1)),
   version INTEGER NOT NULL DEFAULT 1,
-  created_at INTEGER NOT NULL DEFAULT (round(unixepoch('subsec') * 1000)),
-  updated_at INTEGER NOT NULL DEFAULT (round(unixepoch('subsec') * 1000))
+  created_at INTEGER NOT NULL DEFAULT ((CAST(strftime('%s','now') AS INTEGER)*1000 + CAST(substr(strftime('%f','now'),4,3) AS INTEGER))),
+  updated_at INTEGER NOT NULL DEFAULT ((CAST(strftime('%s','now') AS INTEGER)*1000 + CAST(substr(strftime('%f','now'),4,3) AS INTEGER)))
 ) STRICT;
 
 CREATE TABLE comment (
@@ -61,7 +61,7 @@ CREATE TABLE comment (
   is_owner INTEGER NOT NULL DEFAULT 0 CHECK(is_owner IN (0,1)),
   ip_hash TEXT CHECK(length(ip_hash) <= 64),
   user_agent TEXT CHECK(length(user_agent) <= 300),
-  created_at INTEGER NOT NULL DEFAULT (round(unixepoch('subsec') * 1000)),
+  created_at INTEGER NOT NULL DEFAULT ((CAST(strftime('%s','now') AS INTEGER)*1000 + CAST(substr(strftime('%f','now'),4,3) AS INTEGER))),
   approved_at INTEGER
 ) STRICT;
 CREATE INDEX comment_by_post ON comment(post, created_at) WHERE status='approved';
@@ -71,7 +71,7 @@ CREATE INDEX comment_parent ON comment(parent_id);
 
 CREATE TABLE trap_hit (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
-  at INTEGER NOT NULL DEFAULT (round(unixepoch('subsec') * 1000)),
+  at INTEGER NOT NULL DEFAULT ((CAST(strftime('%s','now') AS INTEGER)*1000 + CAST(substr(strftime('%f','now'),4,3) AS INTEGER))),
   ip TEXT NOT NULL CHECK(length(ip) <= 45),
   kind TEXT NOT NULL CHECK(kind IN ('visit','login')),
   method TEXT NOT NULL CHECK(length(method) <= 10),

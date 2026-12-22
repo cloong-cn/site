@@ -3,6 +3,8 @@ use super::*;
 #[path = "../../engine/src/content.rs"]
 mod content;
 mod gallery;
+mod fonts;
+mod highlight;
 mod pictures;
 mod prose;
 pub use content::parse;
@@ -45,12 +47,12 @@ fn link(from: &Path, to: &Path) -> Result<()> {
     }
     Ok(())
 }
-fn copy(from: &Path, to: &Path, origin: &str) -> Result<()> {
+fn copy(from: &Path, to: &Path, origin: &str, cfg: &V, fonts: &mut fonts::Fonts, root: &Path) -> Result<()> {
     for ent in fs::read_dir(from)? {
         let e = ent?;
         let target = to.join(e.file_name());
         if e.file_type()?.is_dir() {
-            copy(&e.path(), &target, origin)?
+            copy(&e.path(), &target, origin, cfg, fonts, root)?
         } else if e.file_type()?.is_file()
             && e.file_name() == "index.html"
             && (from.ends_with("_admin") || from.ends_with("_trap"))
@@ -73,8 +75,24 @@ fn copy(from: &Path, to: &Path, origin: &str) -> Result<()> {
                     "name=\"twitter:image\" content=\"/",
                     &format!("name=\"twitter:image\" content=\"{origin}/"),
                 );
+            let html = fill(
+                &html,
+                json!({
+                    "NAME":field(cfg,"name"), "BRAND":field(cfg,"brand"),
+                    "DESCRIPTION":field(cfg,"description"), "TITLE":field(cfg,"title")
+                }),
+            );
+            // Admin CSP forbids inline styles.
+            let css = fonts.css(root, &html, &mut Vec::new())?;
+            let mut html = html;
+            if !css.is_empty() {
+                let file = format!("sc-{}.css", &hash(css.as_bytes())[..24]);
+                let dest = root.join("assets").join(&file);
+                if !dest.exists() { put(&dest, &css)?; }
+                html = html.replacen("</head>", &format!(r#"<link rel="stylesheet" href="/assets/{file}"></head>"#), 1);
+            }
             put(&target, &html)?;
-        } else if e.file_type()?.is_file() && e.file_name() != "frontend.json" {
+        } else if e.file_type()?.is_file() && !matches!(e.file_name().to_str(),Some("frontend.json" | "sc-400.ttf" | "sc-600.ttf")) {
             link(&e.path(), &target)?
         }
     }
@@ -260,6 +278,7 @@ struct Site<'a> {
     urls: Vec<String>,
     gallery: bool,
     pictures: pictures::Pictures,
+    fonts: fonts::Fonts,
 }
 impl Site<'_> {
     fn asset(&self, k: &str) -> String {
@@ -408,6 +427,8 @@ impl Site<'_> {
             self.urls.push(path.into())
         }
         let body = self.pictures.enhance(self.root, body)?;
+        let css = self.fonts.css(self.root, &body, &mut self.pictures.files)?;
+        if !css.is_empty() { head += &format!("<style>{css}</style>"); }
         let html = fill(
             text(&self.parts, "shell"),
             json!({"NAME":name,"TITLE":if path=="/"{esc(title)}else{format!("{} · {name}",esc(title))},"DESCRIPTION":desc,"URL":esc(&url),"IMAGE":esc(&format!("{}{img}",self.origin)),"CLASS":class,"BODY":body,"HEAD":head,"TYPE":kind}),
@@ -806,6 +827,7 @@ pub fn build(
     );
     let mut site = Site {
         site: cfg,
+        fonts: fonts::Fonts::new(front, text(&parts,"fontDigest"), all, prev),
         parts,
         origin,
         root,
@@ -818,7 +840,7 @@ pub fn build(
         "missing backend UI"
     );
     site.pictures.old = prev.and_then(|p| p.canonicalize().ok());
-    copy(front, root, origin)?;
+    copy(front, root, origin, cfg, &mut site.fonts, root)?;
     let media_dir = match prev {
         Some(l) => l.with_file_name("media"),
         None => std::env::var_os("MEDIA_DIR")
@@ -903,7 +925,9 @@ pub fn build(
             "{}|{}|{origin}|{cfg}|{}",
             hash(&meta),
             format!(
-                "{}{}{}{}",
+                "{}{}{}{}{}{}",
+                hash(include_bytes!("render/highlight.rs")),
+                hash(include_bytes!("render/fonts.rs")),
                 hash(include_bytes!("render/pictures.rs")),
                 hash(include_bytes!("render.rs")),
                 hash(include_bytes!("render/prose.rs")),

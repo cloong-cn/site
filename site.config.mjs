@@ -13,9 +13,8 @@ export default {
   // 生产构建必须设置。开发模式和 --preview 可以留空。
   url: process.env.BLOG_ORIGIN || '',
 
-  // 博客首页的「此刻」显示你这边的时间、日出日落以及和访客的时差。只用时区估算位置。
-  // timeZone 用 IANA 名称（比如 'Asia/Shanghai'），city 是卡片上显示的名字。把 timeZone 留空可隐藏时钟，保留近况。
-  here: { timeZone: 'Asia/Taipei', city: '台北' },
+  // 显示访客时钟，保留旧配置中留空隐藏的行为。
+  here: { timeZone: 'visitor' },
   lang: 'zh-CN',
 
   // 图集时间轴默认在屏幕哪一侧：'left' | 'right'。访客也可以在导航面板底部自己切换，会记在他的浏览器里

@@ -1,5 +1,4 @@
-/* Visitor weather for both landing pages. Location comes only from the time zone.
-   If it cannot be inferred, the blog can show the author's named city instead. */
+/* Visitor weather for both landing pages. */
 (function () {
   'use strict';
   var Site = window.Site;
@@ -8,8 +7,6 @@
   if (!hero && !card) return;
   var status = card && card.querySelector('[data-w-status]');
   var retry = card && card.querySelector('[data-w-retry]');
-  var owner = document.querySelector('[data-w-time]');
-  var ownerZone = owner && owner.dataset.tz;
   var source = (hero || card).dataset.tzSrc;
   function fill(sel, text) {
     var els = document.querySelectorAll(sel);
@@ -18,10 +15,14 @@
   var place = null; /* the visitor's */
   var WEEK = '日一二三四五六';
   function pad(n) { return (n < 10 ? '0' : '') + n; }
-  function hm(d) { return pad(d.getHours()) + ':' + pad(d.getMinutes()); }
+  function hm(d) {
+    if (!place) return pad(d.getHours()) + ':' + pad(d.getMinutes());
+    var local = new Date(+d + Site.daylight.offsetIn(place.zone, +d) * 60000);
+    return pad(local.getUTCHours()) + ':' + pad(local.getUTCMinutes());
+  }
   function nextSun(now) {
     for (var k = 0; k <= 1; k++) {
-      var t = Site.daylight.dayOf(now, k, place);
+      var t = Site.daylight.dayOf(now, k, place, Site.daylight.offsetIn(place.zone, now));
       if (!t) return '';
       if (t.rise > now) return '日出 ' + hm(new Date(t.rise));
       if (t.set > now) return '日落 ' + hm(new Date(t.set));
@@ -51,25 +52,16 @@
       status.textContent = '正在获取天气…';
       fill('.now-mini-weather', '天气加载中');
     }
-    var tz = '';
-    try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch (e) { /* old browser */ }
-    Site.daylight.locate(source, tz).then(function (where) {
-      if (where || !ownerZone) return where;
-      tz = ownerZone;
-      return Site.daylight.locate(source, tz);
-    }).then(function (where) {
-      if (!where) { unavailable(); return; }
+    Site.daylight.visitor(source).then(function (where) {
+      if (!where.city) { unavailable(); return; }
       place = where;
       if (clock) {
         tick();
         fill('[data-hud-city]', place.city);
       }
-      var local = ownerZone && tz === ownerZone;
-      var city = local ? owner.querySelector('.now-location span').textContent : place.city;
-      fill('[data-w-city]', city);
-      if (local) fill('[data-w-source]', city + '当地天气');
-      if (card) card.dataset.local = String(!!local);
-      if (card) fill('[data-w-label]', local ? city + '天气' : '你那边 · ' + city);
+      fill('[data-w-city]', place.city);
+      fill('[data-w-source]', place.ip ? '按 IP 估算城市' : '按你浏览器的时区推断城市');
+      if (card) fill('[data-w-label]', place.city + (place.ip ? '天气' : ' · 时区参考'));
       weather();
     });
   }
@@ -133,7 +125,7 @@
   }
   /* Reuse one forecast when moving between the two pages. */
   function weather() {
-    var key = place.lat + ',' + place.lon, cached = null;
+    var key = place.lat + ',' + place.lon + ',' + place.zone, cached = null;
     try { cached = JSON.parse(localStorage.getItem('hud-weather-5') || 'null'); } catch (e) { /* no storage */ }
     if (cached && cached.temp != null && cached.k === key && Date.now() - cached.at < 20 * 60000) { showWeather(cached); return; }
     var ctrl = window.AbortController ? new AbortController() : null;
@@ -141,7 +133,7 @@
     /* now, and the next seven days (today first), in one request; the days are dated by the visitor's own calendar */
     fetch('https://api.open-meteo.com/v1/forecast?latitude=' + place.lat + '&longitude=' + place.lon +
       '&current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,is_day,wind_speed_10m,wind_direction_10m' +
-      '&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,wind_speed_10m_max&timezone=auto&forecast_days=7',
+      '&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,wind_speed_10m_max&timezone=' + encodeURIComponent(place.zone) + '&forecast_days=7',
       { signal: ctrl ? ctrl.signal : undefined, priority: 'low' }).then(function (r) {
       if (!r.ok) throw new Error('Weather unavailable');
       return r.json();
@@ -171,7 +163,7 @@
     var s = sky(w.code, w.day !== 0, w.wind);
     var alt = Site.daylight.sunAlt(Date.now(), place.lat, place.lon);
     if (card) {
-      fill('.now-mini-weather', (card.dataset.local === 'true' ? '' : place.city + ' ') + s.text + ' ' + deg(t));
+      fill('.now-mini-weather', (document.querySelector('[data-w-time]') ? '' : place.city + ' ') + s.text + ' ' + deg(t));
       fill('[data-w-temp]', deg(t));
       fill('[data-w-sky]', s.text);
       fill('[data-w-range]', w.lo != null && w.hi != null ? deg(w.lo) + ' / ' + deg(w.hi) : '');

@@ -1,8 +1,45 @@
-/* The home page uses the visitor's location, the blog uses the author's.
-   Both look up city coordinates in the site's time-zone table. */
+/* Match the visitor clock and weather on both landing pages. */
 (function () {
   'use strict';
   var Site = (window.Site = window.Site || {});
+  /* the wall clock in a time zone, as minutes ahead of UTC (null for a name this browser does not know) */
+  function offsetIn(tz, now) {
+    try {
+      var p = {};
+      new Intl.DateTimeFormat('en-US', { timeZone: tz, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric' })
+        .formatToParts(new Date(now)).forEach(function (x) { p[x.type] = x.value; });
+      return Math.round((Date.UTC(+p.year, p.month - 1, +p.day, p.hour % 24, +p.minute) - Math.floor(now / 60000) * 60000) / 60000);
+    } catch (e) { return null; }
+  }
+
+  var pending;
+  function visitor(src) {
+    if (pending) return pending;
+    // The static file is empty. An optional same-origin Worker supplies city-level IP data.
+    var ctrl = window.AbortController ? new AbortController() : null;
+    var timeout;
+    var remote = fetch('/visitor-location.json', { cache: 'no-store', credentials: 'omit', signal: ctrl && ctrl.signal })
+      .then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; });
+    var limit = new Promise(function (done) {
+      timeout = setTimeout(function () { if (ctrl) ctrl.abort(); done(null); }, 1500);
+    });
+    pending = Promise.race([remote, limit]).then(function (v) {
+      clearTimeout(timeout);
+      if (v && typeof v.city === 'string' && v.city.trim() && v.city.length <= 80 &&
+          Number.isFinite(v.lat) && Math.abs(v.lat) <= 90 && Number.isFinite(v.lon) && Math.abs(v.lon) <= 180 &&
+          typeof v.zone === 'string' && v.zone && offsetIn(v.zone, Date.now()) != null) {
+        return { city: v.city, zone: v.zone, lat: v.lat, lon: v.lon, ip: true };
+      }
+      var zone = '';
+      try { zone = Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch (e) {}
+      return locate(src, zone).then(function (where) {
+        var result = where || {};
+        result.zone = zone || 'UTC';
+        return result;
+      });
+    });
+    return pending;
+  }
   var tableRequest;
   function locate(src, zone) {
     if (!tableRequest) tableRequest = fetch(src).then(function (response) { return response.json(); });
@@ -49,5 +86,5 @@
     return Math.asin(Math.sin(phi) * Math.sin(dec) + Math.cos(phi) * Math.cos(dec) * Math.cos(H)) / RAD;
   }
 
-  Site.daylight = { locate: locate, dayOf: dayOf, sunAlt: sunAlt };
+  Site.daylight = { visitor: visitor, offsetIn: offsetIn, locate: locate, dayOf: dayOf, sunAlt: sunAlt };
 })();

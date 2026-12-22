@@ -1,4 +1,5 @@
 """Run after npm run build and npm run preview with the sample content."""
+import json
 import shutil
 import sys
 
@@ -76,5 +77,27 @@ if __name__ == '__main__':
         browser = pw.chromium.launch(executable_path=shutil.which('chromium'))
         page = browser.new_page(viewport={'width': 1360, 'height': 900}, timezone_id='Asia/Taipei')
         exercise(page, (sys.argv[1] if len(sys.argv) > 1 else 'http://127.0.0.1:4321').rstrip('/'))
+        base = (sys.argv[1] if len(sys.argv) > 1 else 'http://127.0.0.1:4321').rstrip('/')
+        for location, zone, label in [
+            ({}, 'Asia/Shanghai', 'Shanghai'),
+            (dict(city='Osaka', lat=34.7, lon=135.5, zone='Asia/Tokyo'), 'Asia/Tokyo', 'Osaka'),
+            (dict(city='Bad', lat=200, lon=0, zone='Invalid'), 'Asia/Shanghai', 'Shanghai'),
+        ]:
+            tab = browser.new_page(timezone_id='Asia/Shanghai')
+            # Resolve inside the browser, independent of Playwright's IPC latency and the 1.5s cutoff.
+            tab.add_init_script("""
+                const fetchResource = window.fetch.bind(window);
+                window.fetch = (url, options) => url === '/visitor-location.json'
+                    ? Promise.resolve(Response.json(%s)) : fetchResource(url, options);
+            """ % json.dumps(location))
+            tab.route('https://api.open-meteo.com/**', weather)
+            tab.goto(base + '/blog/')
+            expect(tab.locator('[data-w-time]')).to_have_attribute('data-tz', zone)
+            expect(tab.locator('[data-mini-city]')).to_have_text(label)
+            expect(tab.locator('[data-w-label]')).to_contain_text(label)
+            expect(tab.locator('[data-w-temp]')).to_have_text('23°')
+            tab.goto(base + '/')
+            expect(tab.locator('[data-hud-city]').first).to_have_text(label)
+            tab.close()
         browser.close()
         print('Landing page checks passed')

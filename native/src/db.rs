@@ -203,7 +203,7 @@ impl Db {
         .replace(
             "@now",
             if lite {
-                "CAST(unixepoch('subsec')*1000 AS INTEGER)"
+                "(CAST(strftime('%s','now') AS INTEGER)*1000 + CAST(substr(strftime('%f','now'),4,3) AS INTEGER))"
             } else {
                 "now()"
             },

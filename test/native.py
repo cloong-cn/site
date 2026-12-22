@@ -204,6 +204,10 @@ native.assets={front}
     first = job(call("posts/publish", saved, 202))["live"]
     file = root / "live/blog" / slug / "index.html"
     html = file.read_text()
+    assert not list((root / "live").rglob("sc-*.ttf"))
+    assert "font-family:" in html
+    fonts = {p.name: p.stat().st_ino for p in (root / "live/assets").glob("sc-*.woff2") if p.name in html}
+    assert fonts and all((root / "live/assets" / n).read_bytes().startswith(b"wOF2") for n in fonts)
     assert "data-comments " in html and "orbit-caption" in html and "<script>alert(1)" not in html
     assert "@@" not in html
     doc = json.loads(html.split('<script type="application/ld+json">', 1)[1].split('</script>', 1)[0])
@@ -233,6 +237,7 @@ native.assets={front}
     saved = call("posts/save", dict(post, **saved, slug=slug+"-new", title="未发布改动"))
     job(call("publish-all", {}, 202))
     assert file.read_text() == html
+    assert all((root / "live/assets" / n).stat().st_ino == inode for n, inode in fonts.items())
     assert call("posts/get?id=" + str(pid))["state"] == "changed"
     job(call("posts/publish", saved, 202))
     assert file.with_name("redirect.txt").read_text() == slug+"-new"
@@ -242,7 +247,17 @@ native.assets={front}
     job(call("publish-all", {}, 202))
     assert len(call("posts/revisions?id=" + str(pid))["revisions"]) >= 4
     more(root, post, pid)
+    offline = [binary, 'admin', 'publish-all', '--config', root / 'admin']
+    assert subprocess.run(offline, capture_output=True).returncode != 0
     stop_services(admin_process, comments_process)
+    previous = (root / 'live').resolve()
+    journal = root / '.native-queue.json'
+    snapshot = journal.read_bytes()
+    subprocess.run(offline, check=True)
+    assert (root / 'live').resolve() != previous and journal.read_bytes() == snapshot
+    journal.write_text('[{"state":"queued","ended":null}]')
+    assert subprocess.run(offline, capture_output=True).returncode != 0
+    journal.write_bytes(snapshot)
     if not pg:
         check_publish_shutdown(root)
 
@@ -307,6 +322,9 @@ def more(root, post, pid):
     site["data"]["name"] = "新主页"
     job(call("site/save", site, 202))
     assert "新主页" in (root / "live/index.html").read_text()
+    for folder in ('_admin', '_trap'):
+        html = (root / 'live' / folder / 'index.html').read_text()
+        assert '新主页' in html and '@@NAME@@' not in html and '@@BRAND@@' not in html
     hidden = call("upload", Path("src/public/images/demo-1.jpg").read_bytes())
     al = dict(slug=slug, draft=False, data=dict(title="图集", timeline="month",
               days={"2026-05": "五月"}, cover=hidden["path"],

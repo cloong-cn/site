@@ -78,18 +78,18 @@ ${tags.map(({name}) => `<a href="${tagHref(ctx, name)}" data-topic="${esc(name)}
 function now(cfg, ctx) {
   const note = cfg.hero?.now?.trim();
   const zone = cfg.here?.timeZone;
-  const city = cfg.here?.city || zone?.split('/').pop().replace(/_/g, ' ');
+
   return `<section class="bh-now" id="now" aria-labelledby="bh-now">
 <button class="now-toggle" type="button" aria-expanded="false" aria-controls="now-details">
 <span class="now-label">此刻</span>
-${zone ? `<span class="now-mini-clock" hidden>${esc(city)} <b class="num" data-mini-time></b></span>` : ''}
+${zone ? `<span class="now-mini-clock" hidden><span data-mini-city></span> <b class="num" data-mini-time></b></span>` : ''}
 <span class="now-mini-weather"></span>${icon.chevron}
 </button>
 <div id="now-details" class="now-details"><div class="now-clip">
 <div class="now-card">
 <h2 id="bh-now" class="now-label">此刻</h2>
-${zone ? `<div class="w-time" data-w-time data-tz="${esc(zone)}" data-tz-src="${ctx.asset(ctx.files['tz.json'])}" hidden>
-<p class="now-location"><span>${esc(city)}</span><span data-w-diff></span></p>
+${zone ? `<div class="w-time" data-w-time data-tz-src="${ctx.asset(ctx.files['tz.json'])}" hidden>
+<p class="now-location"><span></span><span data-w-diff></span></p>
 <p class="now-clock num" data-w-clock></p>
 <p class="now-date num" data-w-date></p>
 <div class="now-sun" hidden>

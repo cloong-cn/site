@@ -186,14 +186,37 @@ fn failure<'a>(job: &V, err: &'a anyhow::Error) -> (&'a str, String) {
     ("build", format!("{stage}失败：{hint}"))
 }
 
-pub fn start(a: Arc<App>, stop: Arc<AtomicBool>) -> Result<thread::JoinHandle<Result<()>>> {
-    let base = a.cfg.base().canonicalize()?;
+fn worker_lock(base: &Path) -> Result<fs::File> {
     let lock = fs::OpenOptions::new()
         .create(true)
         .append(true)
         .open(base.join(".native-worker.lock"))?;
     lock.try_lock_exclusive()
         .context("another admin already owns this queue")?;
+    Ok(lock)
+}
+
+// Offline only. Never mutate the HTTP worker's journal or publish drafts.
+pub fn publish_all(a: &App) -> Result<()> {
+    let base = a.cfg.base().canonicalize()?;
+    let _lock = worker_lock(&base)?;
+    ensure!(base.join("live/index.html").is_file(), "no active site");
+    let journal = base.join(".native-queue.json");
+    if journal.try_exists()? {
+        let jobs: Vec<V> = serde_json::from_slice(&fs::read(journal)?)?;
+        ensure!(
+            jobs.iter().all(|j| !j["ended"].is_null()),
+            "unfinished publish jobs"
+        );
+    }
+    let name = run(a, &[json!({"route":"publish-all"})], |_, _| Ok(()))?;
+    println!("Published {name}");
+    Ok(())
+}
+
+pub fn start(a: Arc<App>, stop: Arc<AtomicBool>) -> Result<thread::JoinHandle<Result<()>>> {
+    let base = a.cfg.base().canonicalize()?;
+    let lock = worker_lock(&base)?;
     let state = a.admin.as_ref().context("admin state missing")?;
     // Hold the exclusive journal lock through the last in-flight HTTP submission.
     state

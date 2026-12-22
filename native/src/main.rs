@@ -238,15 +238,19 @@ fn main() -> Result<()> {
     }
     ensure!(
         matches!(mode, "comments" | "admin"),
-        "site-native comments|admin [check|trial-build] --config FILE | build | hash-password"
+        "site-native comments|admin [check|trial-build|publish-all] --config FILE | build | hash-password"
     );
-    let cfg = Props::load(
+    let mut cfg = Props::load(
         args.windows(2)
             .find(|a| a[0] == "--config")
             .context("--config required")?[1]
             .as_str(),
     )?;
     let is_admin = mode == "admin";
+    let publish = is_admin && args.get(1).is_some_and(|s| s == "publish-all");
+    if publish {
+        cfg.0.insert("db.requireExisting".into(), "true".into());
+    }
     let port = cfg.num("listen.port", if is_admin { 8788 } else { 8787 });
     let mut db = Db::open(&cfg)?;
     let result = db.one(
@@ -273,6 +277,9 @@ fn main() -> Result<()> {
         limits: Default::default(),
         admin: is_admin.then(admin::State::default),
     });
+    if publish {
+        return admin::publish_all(&app);
+    }
     if is_admin && args.get(1).is_some_and(|s| s == "trial-build") {
         return admin::trial_build(&app);
     }

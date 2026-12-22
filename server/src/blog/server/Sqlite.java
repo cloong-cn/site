@@ -16,7 +16,7 @@ import java.util.List;
 /** Optional SQLite JDBC backend. Dates are ISO strings, timestamps are epoch milliseconds. */
 final class Sqlite extends Db.Conn {
   private static final int APP_ID = 0x424c4f47;
-  static final String NOW = "CAST(round(unixepoch('subsec') * 1000) AS INTEGER)";
+  static final String NOW = "(CAST(strftime('%s','now') AS INTEGER)*1000 + CAST(substr(strftime('%f','now'),4,3) AS INTEGER))";
   private final Connection conn;
 
   record Settings(Path file) implements Db.Settings {

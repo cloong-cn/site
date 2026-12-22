@@ -1,4 +1,5 @@
 use super::*;
+use pulldown_cmark::CodeBlockKind;
 use pulldown_cmark::{Event, Tag, TagEnd};
 
 fn cleaned(events: Vec<Event<'_>>) -> String {
@@ -40,6 +41,14 @@ pub(super) fn render(src: &str, opts: Options) -> String {
     static MARK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"==([^=\n]+)==").unwrap());
     for event in Parser::new_ext(src, opts) {
         let event = match event {
+            // html::push_html normally discards all fence options after the language.
+            Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(info))) => {
+                in_code = true;
+                let encoded = data_encoding::BASE64URL_NOPAD.encode(info.as_bytes());
+                Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(
+                    format!("fence-{encoded}").into(),
+                )))
+            }
             Event::Start(Tag::CodeBlock(_)) => {
                 in_code = true;
                 event
@@ -247,72 +256,6 @@ fn math(src: &str, display: bool) -> Option<String> {
     }
     Some(out)
 }
-fn code(src: &str, lang: &str) -> Option<String> {
-    use syntect::{
-        html::{ClassStyle, ClassedHTMLGenerator},
-        parsing::SyntaxSet,
-    };
-    static SYNTAX: LazyLock<SyntaxSet> = LazyLock::new(SyntaxSet::load_defaults_newlines);
-    let src = src.strip_suffix('\n').unwrap_or(src);
-    if src.len() > 65536 || src.lines().any(|l| l.len() > 2000) {
-        return None;
-    }
-    // Let the shared browser highlighter preserve directory tree alignment.
-    if matches!(lang, "tree" | "ascii") || src.contains("├─") || src.contains("└─") {
-        return None;
-    }
-    let syntax = SYNTAX.find_syntax_by_token(match lang {
-        "bash" | "shell" => "sh",
-        "js" => "javascript",
-        "py" => "python",
-        _ => lang,
-    })?;
-    let mut lines = vec![];
-    let mut cols = 0;
-    for line in src.split('\n') {
-        let mut gen =
-            ClassedHTMLGenerator::new_with_class_style(syntax, &SYNTAX, ClassStyle::Spaced);
-        gen.parse_html_for_line_which_includes_newline(&format!("{line}\n"))
-            .ok()?;
-        let spans = gen.finalize().replace('\n', "");
-        lines.push(format!(r#"<span class="line">{spans}</span>"#));
-        cols = cols.max(
-            line.chars()
-                .map(|c| {
-                    if c == '\t' {
-                        4
-                    } else if c as u32 > 0x2e7f {
-                        2
-                    } else {
-                        1
-                    }
-                })
-                .sum::<usize>(),
-        );
-    }
-    let n = lines.len();
-    let class = if n > 24 {
-        "has-lines is-long"
-    } else if n > 1 {
-        "has-lines"
-    } else {
-        ""
-    };
-    let fold = if n > 24 {
-        format!(
-            r#"<button class="code-fold" type="button" aria-expanded="false" hidden><span class="code-fold-label">展开全部代码</span><span class="code-fold-n">共 {n} 行</span></button>"#
-        )
-    } else {
-        String::new()
-    };
-    Some(format!(
-        r#"<div class="codeblock {class}" data-lines="{n}" style="--rows:{n};--ln:{};--cols:{cols};--fold:16"><div class="code-head"><span class="code-lang">{}</span><span class="code-side"><button class="code-wrap" type="button" aria-pressed="false" hidden>换行</button><button class="code-copy" type="button" hidden>复制</button></span></div><pre><code class="hljs">{}</code></pre>{fold}</div>"#,
-        n.to_string().len(),
-        esc(lang),
-        lines.join("\n")
-    ))
-}
-
 pub(super) fn static_html(html: String) -> String {
     static CODE: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r#"<pre><code class="language-([\w+#.-]+)">([^<]*)</code></pre>"#).unwrap()
@@ -325,11 +268,24 @@ pub(super) fn static_html(html: String) -> String {
     }
     let out = CODE.replace_all(&html, |c: &regex::Captures| {
         let s = plain(&c[2]);
-        if matches!(&c[1], "math" | "katex" | "latex") {
+        let info = c[1]
+            .strip_prefix("fence-")
+            .and_then(|v| data_encoding::BASE64URL_NOPAD.decode(v.as_bytes()).ok())
+            .and_then(|bytes| String::from_utf8(bytes).ok())
+            .unwrap_or_else(|| c[1].to_owned());
+        let lang = info.split_whitespace().next().unwrap_or("");
+        if matches!(lang, "math" | "katex" | "latex") {
             math(&s, true)
                 .unwrap_or_else(|| format!(r#"<span class="math math-display">{}</span>"#, esc(&s)))
         } else {
-            code(&s, &c[1]).unwrap_or_else(|| c[0].to_string())
+            highlight::code(&s, &info).unwrap_or_else(|| {
+                format!(
+                    r#"<pre><code class="language-{}" data-info="{}">{}</code></pre>"#,
+                    esc(lang),
+                    esc(&info),
+                    &c[2]
+                )
+            })
         }
     });
     MATH.replace_all(&out, |c: &regex::Captures| {

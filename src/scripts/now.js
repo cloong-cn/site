@@ -1,9 +1,9 @@
-/* Blog index: a clock and the path of the sun in the author's time zone. */
+/* Blog index: a clock and the path of the sun in the visitor's time zone. */
 (function () {
   'use strict';
   var card = document.querySelector('[data-w-time]');
   if (!card) return;
-  var zone = card.getAttribute('data-tz');
+  var zone;
   var Site = window.Site, daylight = Site.daylight, mine = null, DAY = 86400000;
   var clock = card.querySelector('[data-w-clock]');
   var arcDone = card.querySelector('.w-arc-done');
@@ -11,22 +11,7 @@
   var light = card.querySelector('.now-sun');
 
   function pad(n) { return (n < 10 ? '0' : '') + n; }
-  /* the wall clock in a time zone, as minutes ahead of UTC (null for a name this browser does not know) */
-  function offsetIn(tz, now) {
-    try {
-      var p = {};
-      new Intl.DateTimeFormat('en-US', { timeZone: tz, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric' })
-        .formatToParts(new Date(now)).forEach(function (x) { p[x.type] = x.value; });
-      return Math.round((Date.UTC(+p.year, p.month - 1, +p.day, p.hour % 24, +p.minute) - Math.floor(now / 60000) * 60000) / 60000);
-    } catch (e) { return null; }
-  }
   function hmAt(t, off) { var d = new Date(t + off * 60000); return pad(d.getUTCHours()) + ':' + pad(d.getUTCMinutes()); }
-  function apart(off) {
-    var d = off + new Date().getTimezoneOffset(), a = Math.abs(d), h = Math.floor(a / 60), m = a % 60;
-    if (!d) return '和你同一时区';
-    return (d > 0 ? '比你那边快 ' : '比你那边慢 ') + (h ? h + ' 小时' : '') + (m ? (h ? ' ' : '') + m + ' 分' : '');
-  }
-
   /* the time card's chart: the day from midnight to midnight across, the sun's real height up — one scale for every
      day of the year, so a winter noon stands lower than a summer one. The chart is wide and low (300×64, blog.mjs), so
      it stays short however wide the card grows: the horizon is at y=32; straight up (+90°) is y=2 and straight down
@@ -60,7 +45,7 @@
   }
 
   function tick() {
-    var now = Date.now(), off = offsetIn(zone, now);
+    var now = Date.now(), off = daylight.offsetIn(zone, now);
     if (off == null) return;
     var value = hmAt(now, off);
     Site.roll(clock, value, card.hidden);
@@ -68,7 +53,7 @@
     mini.textContent = value;
     mini.parentNode.hidden = false;
     card.querySelector('[data-w-date]').textContent = dateAt(now, off);
-    card.querySelector('[data-w-diff]').textContent = apart(off);
+
     card.hidden = false;
     if (!mine) return;
     drawSun(now, off);
@@ -78,15 +63,18 @@
     light.hidden = false;
   }
 
-  tick();
-  if (card.hidden) return;
-  daylight.locate(card.getAttribute('data-tz-src'), zone).then(function (where) {
-    mine = where;
-    if (mine) tick();
+  daylight.visitor(card.dataset.tzSrc).then(function (where) {
+    zone = where.zone;
+    mine = where.city ? where : null;
+    card.dataset.tz = zone;
+    card.querySelector('.now-location span').textContent = where.city || '本地时间';
+    card.querySelector('[data-w-diff]').textContent = where.ip ? 'IP 估算' : '设备时区';
+    document.querySelector('[data-mini-city]').textContent = where.city || '本地';
+    tick();
+    schedule();
   });
   /* Align the clock with changes of the minute, also after the tab has been asleep. */
   function schedule() {
     setTimeout(function () { tick(); schedule(); }, 60000 - Date.now() % 60000);
   }
-  schedule();
 })();

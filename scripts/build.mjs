@@ -652,7 +652,6 @@ async function buildAdminAssets(bundle, kdir) {
 
 async function buildAssets() {
   let css = await interFaces(root, emit);
-  if (args.has("--frontend-only")) css += await (await import("../native/fonts.mjs")).fontFaces(emit);
   await put(path.join(OUT, 'assets/fonts/OFL-Inter.txt'), await readFile(path.join(root, 'src/fonts/OFL-Inter.txt')));
   await put(path.join(OUT, 'assets/fonts/OFL-NotoSansSC.txt'), await readFile(path.join(root, 'src/fonts/source/OFL-NotoSansSC.txt')));
 
@@ -921,6 +920,7 @@ if (args.has("--frontend-only")) {
   await emit("native-enhance.js", await readFile(path.join(root, "src/scripts/native-enhance.js")));
   const { frontend } = await import("../native/frontend.mjs");
   await frontend(cfg, context("/"), OUT);
+  await precompress(path.join(OUT, "assets"));
   process.exit(0);
 }
 const fonts = await createFonts({ root, out: OUT, log: (m) => console.log(m) });

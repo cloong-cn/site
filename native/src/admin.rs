@@ -10,7 +10,7 @@ pub(crate) use files::decode;
 mod ingest;
 mod jobs;
 mod posts;
-pub use jobs::{start, trial_build};
+pub use jobs::{publish_all, start, trial_build};
 #[derive(Default)]
 pub struct State {
     sessions: Mutex<HashMap<String, i64>>,
