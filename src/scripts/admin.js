@@ -16,6 +16,25 @@
 
   var API = location.pathname.replace(/[^/]*$/, '') + 'api/';
   var CSS = root.getAttribute('data-css');
+  var SECTIONS = (function () {
+    try { var x = JSON.parse(root.getAttribute('data-sections') || '[]'); if (Array.isArray(x) && x.length) return x; } catch (e) {}
+    return [{ id: 'notes', label: '技术笔记', layout: 'feed', default: true }, { id: 'weekly', label: 'AI 周报', layout: 'weekly', matchSeries: 'AI 周报' }];
+  })();
+  var DEFAULT_SEC = SECTIONS.filter(function (s) { return s.default; })[0] || SECTIONS[0];
+  function sectionById(id) { return SECTIONS.filter(function (s) { return s.id === id; })[0] || DEFAULT_SEC; }
+  function sectionOfExtra(extra) {
+    var explicit = fromExtra(extra, 'section');
+    if (explicit) {
+      var hit = SECTIONS.filter(function (s) { return s.id === explicit; })[0];
+      if (hit) return hit;
+    }
+    var ser = fromExtra(extra, 'series');
+    if (ser) {
+      var bySer = SECTIONS.filter(function (s) { return s.matchSeries && s.matchSeries === ser; })[0];
+      if (bySer) return bySer;
+    }
+    return DEFAULT_SEC;
+  }
   var SIYUAN = 'http://127.0.0.1:6806/';
   var $ = function (s, el) { return (el || root).querySelector(s); };
   var $$ = function (s, el) { return Array.prototype.slice.call((el || root).querySelectorAll(s)); };
@@ -216,6 +235,7 @@
   function showLogin(message) {
     clearSources();
     if (syDialog && syDialog.open) syDialog.close();
+    document.body.classList.remove('is-editing');
     signedIn = false;
     show('login');
     say($('[data-login-status]'), message || '', message ? 'error' : null);
@@ -254,6 +274,7 @@
     backupHint();
     if (me.ready === false) banner('服务器上还没有网站的代码：先在电脑上 git push 一次（README「第一次部署」），之后才能发布和上传图片。');
     route();
+    requestAnimationFrame(function () { syncScrollHint(adminTabs); });
   }
   /* a line across the top for something to do on the server (no code there yet, a backup never taken away);
      link is [words, address]. No text hides it */
@@ -290,6 +311,7 @@
       t.setAttribute('aria-current', on ? 'page' : 'false');
     });
     root.classList.toggle('is-editing', pane === 'editor');
+    document.body.classList.toggle('is-editing', pane === 'editor');
     var was = current;
     if (was === 'sources') clearSources();
     current = pane;
@@ -340,17 +362,19 @@
     var trash = postFilter === 'trash';
     list.textContent = '';
     allPosts.filter(function (p) {
-      if (postFilter === 'weekly' && fromExtra(p.extra, 'series') !== 'AI 周报') return false;
+      var sec = sectionOfExtra(p.extra);
       if (postFilter === 'draft' && p.state !== 'draft') return false;
       if (postFilter === 'published' && p.state === 'draft') return false;
-      return !q || (p.title + ' ' + (p.tags || []).join(' ') + ' ' + p.slug).toLowerCase().indexOf(q) >= 0;
+      if (postFilter !== 'all' && postFilter !== 'draft' && postFilter !== 'published' && postFilter !== 'trash' && sec.id !== postFilter) return false;
+      return !q || (p.title + ' ' + (p.tags || []).join(' ') + ' ' + p.slug + ' ' + sec.label).toLowerCase().indexOf(q) >= 0;
     }).forEach(function (p) {
       var li = make('li', 'post-item');
       var row = make(trash ? 'div' : 'a', 'post-link');
       if (!trash) row.href = '#/edit/' + p.id;
       var main = make('span', 'pi-main');
       main.appendChild(make('span', 'pi-title', p.title || p.slug));
-      var meta = [p.date, (p.tags || []).join(' · '), p.words + ' 字'];
+      var sec = sectionOfExtra(p.extra);
+      var meta = [sec.default ? '' : sec.label, p.date, (p.tags || []).join(' · '), p.words + ' 字'];
       if (trash) meta.push('删除于 ' + stamp(p.deleted) + '，' + Math.max(0, 30 - Math.floor((Date.now() - p.deleted) / 864e5)) + ' 天后彻底删除');
       else meta.push('改于 ' + ago(p.updated));
       main.appendChild(make('span', 'pi-meta', meta.filter(Boolean).join('  ·  ')));
@@ -489,12 +513,15 @@
       extra: extraWith(st.extra),
     };
   }
-  /* 系列, 更新日期 and 置顶 travel as lines of the article's other settings ("series: …", "updated: …",
-     "pinned: true"), which the server keeps as they are and writes into the file the site is built from */
-  var OWN = /^(series|updated|pinned)\s*[:=]/;
+  /* 栏目、系列、更新日期和置顶 travel as lines of the article's extra settings ("section: …", "series: …",
+     "updated: …", "pinned: true"), which the server keeps as they are and writes into the file the site is built from */
+  var OWN = /^(section|series|updated|pinned)\s*[:=]/;
   function extraWith(extra) {
     var out = (extra || []).filter(function (l) { return !OWN.test(l); });
+    var sec = sectionById(f('section').value);
     var s = f('series').value.replace(/[\r\n]+/g, ' ').trim(), u = f('updated').value;
+    if (!sec.default) out.push('section: ' + sec.id);
+    if (!s && sec.matchSeries) s = sec.matchSeries;
     if (s) out.push('series: ' + s);
     if (u) out.push('updated: ' + u);
     if (f('pinned').checked) out.push('pinned: true');
@@ -516,9 +543,12 @@
     f('description').value = p.description || '';
     f('cover').value = p.cover || '';
     f('comments').checked = p.comments !== false;
+    var sec = sectionOfExtra(p.extra);
+    f('section').value = sec.id;
     f('series').value = fromExtra(p.extra, 'series');
     f('updated').value = fromExtra(p.extra, 'updated');
     f('pinned').checked = fromExtra(p.extra, 'pinned') === 'true';
+    syncSectionUi(sec);
     destroyLive();
     body.value = p.body || '';
     body.setSelectionRange(0, 0);
@@ -527,6 +557,7 @@
   }
 
   /* 更多设置: folded or open as it was last left; folded, its title says which of its settings are set */
+  var propsBox = $('[data-ed-props]');
   var extraBox = $('[data-ed-extra]');
   try { extraBox.open = localStorage.getItem('admin-ed-extra') === '1'; } catch (e) { /* private mode */ }
   extraBox.addEventListener('toggle', function () { try { localStorage.setItem('admin-ed-extra', extraBox.open ? '1' : '0'); } catch (e) { /* ignore */ } });
@@ -538,9 +569,56 @@
     if (!f('comments').checked) parts.push('关闭了评论');
     if (f('pinned').checked) parts.push('置顶');
     $('[data-ed-extra-hint]').textContent = parts.join(' · ');
+    propsSummary(parts);
+  }
+  function syncSectionUi(sec) {
+    f('title').placeholder = sec.layout === 'stream' ? '随手记一笔（标题可留空，保存时自动提取）' : '标题';
+  }
+  f('section').addEventListener('change', function () {
+    var sec = sectionById(f('section').value);
+    syncSectionUi(sec);
+    if (sec.matchSeries && !f('series').value.trim()) f('series').value = sec.matchSeries;
+    changed();
+  });
+  function propsSummary(extraParts) {
+    var sum = $('[data-ed-props-summary]');
+    if (!sum) return;
+    var items = [];
+    var sec = sectionById(f('section').value);
+    if (sec && sec.label) items.push(sec.label);
+    if (f('date').value) items.push(f('date').value);
+    var tags = f('tags').value.split(/[,，、]/).map(function (t) { return t.trim(); }).filter(Boolean);
+    if (tags.length) items.push(tags.join('、'));
+    if (f('slug').value.trim()) items.push('/blog/' + f('slug').value.trim() + '/');
+    if (extraParts && extraParts.length) items.push(extraParts.join(' · '));
+    sum.textContent = items.join('  ·  ') || '设置栏目、网址、日期、标签和摘要';
   }
   extraBox.addEventListener('input', extraHint);
   extraBox.addEventListener('change', extraHint);
+  /* title stays one paragraph (wraps visually, Enter jumps straight into the body) */
+  f('title').addEventListener('keydown', function (e) {
+    if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); body.focus(); }
+  });
+  f('title').addEventListener('input', function () {
+    if (/[\r\n]/.test(f('title').value)) f('title').value = f('title').value.replace(/[\r\n]+/g, ' ');
+  });
+
+  /* horizontal scroll edge fades for mobile toolbar & admin tabs */
+  function syncScrollHint(el) {
+    if (!el) return;
+    var max = el.scrollWidth - el.clientWidth;
+    el.classList.toggle('is-scroll-left', max > 2 && el.scrollLeft > 4);
+    el.classList.toggle('is-scroll-right', max > 2 && el.scrollLeft < max - 4);
+  }
+  var edTools = $('.ed-tools'), adminTabs = $('.admin-tabs');
+  [edTools, adminTabs].forEach(function (el) {
+    if (!el) return;
+    el.addEventListener('scroll', function () { syncScrollHint(el); }, { passive: true });
+  });
+  window.addEventListener('resize', function () { syncScrollHint(edTools); syncScrollHint(adminTabs); });
+  if (/Mac|iPhone|iPad|iPod/.test(navigator.platform || navigator.userAgent)) {
+    $$('.ed-tool[title]').forEach(function (b) { b.title = b.title.replace('Ctrl+', '⌘'); });
+  }
 
   /* the bar above the editor follows the article: its state, what the publish button means now (发布, 更新上线, or
      nothing to do), and a word when the address has changed since it went up */
@@ -550,12 +628,16 @@
     badge.textContent = s[0];
     badge.className = 'cm-badge ' + s[1];
     badge.title = st.publishAt ? '将在 ' + whenText(st.publishAt) + ' 自动发布' : '';
+    var liveLink = $('[data-ed-live-link]');
+    liveLink.hidden = !st.liveSlug;
+    if (st.liveSlug) liveLink.href = '/blog/' + encodeURI(st.liveSlug) + '/';
     var pub = $('[data-ed-publish]');
     var changed = (isDirty == null ? dirty() : isDirty) || st.state === 'changed';
     pub.textContent = st.state === 'draft' ? '发布' : changed ? '更新上线' : '已发布';
     pub.disabled = st.state === 'published' && !changed;
     $('[data-ed-unpublish]').hidden = st.state === 'draft';
     $('[data-ed-trash]').hidden = !st.id;
+    $('[data-ed-menu-sep]').hidden = $('[data-ed-unpublish]').hidden && $('[data-ed-trash]').hidden;
     $('[data-ed-history]').hidden = !st.id;
     $('[data-ed-export]').hidden = !st.id;
     $('[data-slug-preview]').textContent = f('slug').value || '…';
@@ -564,6 +646,8 @@
     slugNote.hidden = !moved && st.blocked !== 'slug';
     slugNote.textContent = st.blocked === 'slug' ? st.error : moved ? '网址改了：发布后旧地址 /blog/' + st.liveSlug + '/ 会自动跳到新地址，评论也会跟过去。' : '';
     slugNote.classList.toggle('is-error', st.blocked === 'slug');
+    if (st.blocked === 'slug') propsBox.open = true;
+    extraHint();
   }
   /* the small line saying whether what is on screen is saved, being saved, or why it is not */
   function status(isDirty) {
@@ -592,6 +676,8 @@
     setMode('write');
     $('[data-ed-more]').open = false;
     $('[data-ed-schedule-box]').hidden = true;
+    propsBox.open = false;
+    requestAnimationFrame(function () { syncScrollHint(edTools); syncScrollHint(adminTabs); });
     /* the preview finds [[ ]] links among the articles in the list: opened straight from an address, it is still empty */
     if (!allPosts.length) call('posts').then(function (d) { allPosts = d.posts || []; schedulePreview(); }, function () {});
     if (!id) {
@@ -705,6 +791,16 @@
       return st.saving;
     }
     var p = payload();
+    var sec = sectionById(f('section').value);
+    if (!p.title && sec.layout === 'stream' && p.body.trim()) {
+      var firstLine = p.body.split('\n').map(function (l) { return l.replace(/^[#>*\-\s]+/, '').trim(); }).filter(Boolean)[0] || '';
+      p.title = firstLine ? (firstLine.length > 28 ? firstLine.slice(0, 26) + '…' : firstLine) : '随手记 · ' + (p.date || today()).slice(5);
+      f('title').value = p.title;
+      if (!p.slug) {
+        p.slug = 'm-' + (p.date || today()).replace(/-/g, '') + '-' + clock(Date.now()).replace(':', '');
+        f('slug').value = p.slug;
+      }
+    }
     if (!p.title) {
       if (!opts.auto) { note('请填写标题', 'error'); f('title').focus(); }
       status();
@@ -719,7 +815,7 @@
     if (problem) {
       st.error = '没有保存：' + problem;
       status();
-      if (!opts.auto) note(problem, 'error');
+      if (!opts.auto) { propsBox.open = true; note(problem, 'error'); }
       return Promise.resolve(false);
     }
     var sent = JSON.stringify(p);
@@ -1013,6 +1109,7 @@
     else if (cmd === 'bold') wrap('**', '**', '加粗的文字');
     else if (cmd === 'italic') wrap('*', '*', '斜体的文字');
     else if (cmd === 'mark') wrap('==', '==', '高亮的文字');
+    else if (cmd === 'inline-code') wrap('`', '`', '代码');
     else if (cmd === 'link') link();
     else if (cmd === 'code') {
       var code = body.value.slice(body.selectionStart, body.selectionEnd);
@@ -1256,8 +1353,8 @@
       else uploadFiles(e.dataTransfer.files);
     }
   }
-  /* the share picture: double-click its field to pick one */
-  f('cover').addEventListener('dblclick', function () {
+  /* the share picture: upload or pick from the library (double-clicking the field still works too) */
+  function uploadCover() {
     var pick = make('input');
     pick.type = 'file';
     pick.accept = 'image/jpeg,image/png,image/webp,image/gif,image/avif';
@@ -1267,6 +1364,15 @@
       upload(pick.files[0]).then(function (path) { f('cover').value = path; changed(); note('分享图已上传', 'ok'); }, function (err) { note(err.message, 'error'); });
     });
     pick.click();
+  }
+  f('cover').addEventListener('dblclick', uploadCover);
+  $('[data-cover-upload]').addEventListener('click', uploadCover);
+  $('[data-cover-pick]').addEventListener('click', function () {
+    openPicker(function (chosen) {
+      f('cover').value = chosen.path;
+      changed();
+      note('已设为分享图', 'ok');
+    }, '点一张设为分享图');
   });
 
   /* ---------------------------------------------------- pasting: SiYuan, web pages, Word → Markdown */
@@ -1862,7 +1968,7 @@
       loading[name] = true;
       var s = document.createElement('script');
       s.src = root.getAttribute(attr);
-      s.onload = function () { schedulePreview(); };
+      s.onload = function () { schedulePreview(); if (live && live.refresh) live.refresh(); };
       s.onerror = function () { loading[name] = false; };
       document.head.appendChild(s);
     }
@@ -1876,7 +1982,7 @@
   /* footnotes of the article being shown: numbered as they are first used, listed at the end */
   var fnOrder = [], fnDefs = {};
   function render(md) {
-    if (f('series').value.trim() === 'AI 周报') md = weeklyMarkdown(md);
+    if (f('section').value === 'weekly' || f('series').value.trim() === 'AI 周报') md = weeklyMarkdown(md);
     var m = window.marked;
     if (!m || !m.lexer) return '<pre>' + escHtml(md) + '</pre>';
     if (!mdReady) {
@@ -2136,8 +2242,25 @@
         if (!manualMode && largeDocument(body.value)) { setMode('write'); return; }
         var focused = document.activeElement === body;
         var selection = { anchor: body.selectionStart, head: body.selectionEnd };
+        var hlCache = new Map();
         live = module.mount(liveHost, {
           api: API, text: body.value, selection: selection,
+          math: function (src, display) {
+            if (!need('katex', 'data-katex-src')) return { ready: false };
+            try { return { ready: true, html: window.katex.renderToString(src, { displayMode: display, output: 'mathml', throwOnError: true, strict: 'ignore' }) }; }
+            catch (e) { return { ready: true, error: String(e.message || e) }; }
+          },
+          highlight: function (code, lang) {
+            if (!lang || !code) return null;
+            if (!need('SiteHighlight', 'data-hl-src') || !window.SiteHighlight.highlightTokens) return null;
+            var key = lang + '\0' + code;
+            if (hlCache.has(key)) return hlCache.get(key);
+            var res = null;
+            try { res = window.SiteHighlight.highlightTokens(code, lang); } catch (e) { res = null; }
+            if (hlCache.size > 64) hlCache.clear();
+            hlCache.set(key, res);
+            return res;
+          },
           changed: function () {
             changed();
             requestAnimationFrame(function () {
@@ -2552,18 +2675,20 @@
     });
   });
 
-  /* choosing one while writing: inserted where the caret is */
+  /* choosing one while writing: inserted where the caret is (or passed to onPick) */
   var picker = $('[data-media-picker]');
-  function openPicker() {
+  function openPicker(onPick, hint) {
     var grid = $('[data-mp-grid]');
     grid.textContent = '';
     $('[data-mp-empty]').hidden = true;
+    $('.mp-hint', picker).textContent = hint || '点一张插入到光标处';
     var at = body.selectionStart, to = body.selectionEnd;
     picker.showModal();
     loadMedia().then(function (files) {
       files.forEach(function (file) {
         grid.appendChild(mediaCard(file, function (chosen) {
           picker.close();
+          if (onPick) { onPick(chosen); return; }
           selectText(at, to);
           block('![](' + chosen.path + ')\n', 2, 2); /* the caret lands between [ ], for the picture's description */
           note('已插入。方括号里可以写图片说明', 'ok');

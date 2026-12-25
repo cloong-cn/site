@@ -50,16 +50,21 @@
     var value = hmAt(now, off);
     Site.roll(clock, value, card.hidden);
     var mini = document.querySelector('[data-mini-time]');
-    mini.textContent = value;
-    mini.parentNode.hidden = false;
-    card.querySelector('[data-w-date]').textContent = dateAt(now, off);
+    if (mini) {
+      mini.textContent = value;
+      mini.parentNode.hidden = false;
+    }
+    var dateEl = card.querySelector('[data-w-date]');
+    if (dateEl) dateEl.textContent = dateAt(now, off);
 
     card.hidden = false;
-    if (!mine) return;
+    if (!mine || !arcTrack || !arcDone || !arcSun || !light) return;
     drawSun(now, off);
     var times = daylight.dayOf(now, 0, mine, off);
-    card.querySelector('[data-w-rise]').textContent = times ? '日出 ' + hmAt(times.rise, off) : '';
-    card.querySelector('[data-w-set]').textContent = times ? '日落 ' + hmAt(times.set, off) : '';
+    var riseEl = card.querySelector('[data-w-rise]');
+    var setEl = card.querySelector('[data-w-set]');
+    if (riseEl) riseEl.textContent = times ? '日出 ' + hmAt(times.rise, off) : '';
+    if (setEl) setEl.textContent = times ? '日落 ' + hmAt(times.set, off) : '';
     light.hidden = false;
   }
 

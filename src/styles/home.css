@@ -11,6 +11,10 @@
   position: absolute; inset: 0; background-color: var(--surface);
   background-image: radial-gradient(ellipse at 78% 38%, color-mix(in srgb, var(--link) 16%, transparent), transparent 64%);
 }
+.hero-scene::after {
+  content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: clamp(72px, 13vh, 148px);
+  background: linear-gradient(to bottom, transparent, var(--bg)); pointer-events: none;
+}
 .hero-canvas { display: block; width: 100%; height: 100%; }
 .hero-role { font-size: clamp(14px, 1.35vw, 18px); font-weight: 500; color: var(--text-2); }
 .hero-name {
@@ -184,6 +188,13 @@ html:not(.js) .tile-media:has(.live-canvas) { display: none; }
 .profile-head h1 { font: 600 clamp(42px, 6vw, 72px)/1.1 var(--font-display); letter-spacing: -.05em; overflow-wrap: anywhere; }
 .profile-head p { font-size: clamp(14px, 1.5vw, 18px); margin-top: 8px; }
 .about-grid { display: grid; grid-template-columns: minmax(0, 1fr) 27%; gap: 8%; margin-block: 48px 68px; }
+.about-grid:not(:has(.facts > div:nth-child(3))) { grid-template-columns: minmax(0, 1fr); gap: 28px; max-width: 720px; }
+.about-grid:not(:has(.facts > div:nth-child(3))) .facts {
+  display: flex; flex-wrap: wrap; gap: 10px 28px; padding-top: 20px; border-top: 1px solid var(--line);
+}
+.about-grid:not(:has(.facts > div:nth-child(3))) .facts div {
+  justify-content: flex-start; gap: 10px; padding: 0; border-bottom: 0; font-size: 14px;
+}
 .statement { margin-top: 16px; font-size: 17px; line-height: 1.9; text-wrap: pretty; white-space: pre-line; }
 .facts div { display: flex; justify-content: space-between; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
 .facts dt { color: var(--text-3); }
@@ -317,8 +328,11 @@ html:not(.js) .tile-media:has(.live-canvas) { display: none; }
 .home-latest { position: relative; }
 .down-link {
   position: absolute; right: var(--gutter); top: -66px; z-index: 3; display: grid; place-items: center;
-  width: 44px; height: 44px; font-size: 22px; border: 1px solid var(--line-strong); border-radius: 50%;
+  width: 44px; height: 44px; font-size: 20px; border: 1px solid var(--line-strong); border-radius: 50%;
+  background: var(--glass-tint-clear); -webkit-backdrop-filter: var(--glass-filter-clear); backdrop-filter: var(--glass-filter-clear);
+  transition: transform .25s var(--ease-out), background-color .2s, border-color .2s;
 }
+.down-link:hover { transform: translateY(3px); background: color-mix(in srgb, var(--bg) 55%, transparent); border-color: var(--text); }
 .hud-pill { max-width: calc(100% - 52px); min-height: 44px; align-items: center; }
 .latest { width: 100%; padding-block: clamp(40px, 7vw, 84px); text-align: left; scroll-margin-top: var(--topbar); }
 .latest header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; }
@@ -349,10 +363,19 @@ html:not(.js) .tile-media:has(.live-canvas) { display: none; }
 }
 [data-theme="dark"] .tile-media img { filter: brightness(.92); }
 .tile-zoom {
-  position: absolute; z-index: 3; inset: 0; width: 100%; padding: 14px;
+  position: absolute; z-index: 3; inset: 0; width: 100%; padding: 12px;
   display: flex; align-items: end; justify-content: end; background: transparent;
-  color: white; text-shadow: 0 1px 4px #000; font-size: 28px; border: none; cursor: zoom-in;
+  color: transparent; font-size: 0; border: none; cursor: zoom-in;
 }
+.tile-zoom::after {
+  content: '+'; width: 34px; height: 34px; display: grid; place-items: center; border-radius: 50%;
+  font: 400 22px/1 var(--font-sans); color: var(--pic-ink);
+  background: var(--pic-tint); -webkit-backdrop-filter: var(--pic-filter); backdrop-filter: var(--pic-filter);
+  box-shadow: var(--pic-rim), var(--pic-drop);
+  transition: transform .28s var(--ease-spring), background-color .2s;
+}
+.tile-zoom:hover::after { transform: scale(1.08); background: rgba(18, 18, 22, .72); }
+.tile-zoom:active::after { transform: scale(.95); }
 .tile-zoom:focus-visible { outline-offset: -4px; }
 .project-links { gap: 10px; }
 .project-links a { min-height: 44px; padding: 8px 14px; border: 1px solid var(--line-strong); border-radius: 999px; }

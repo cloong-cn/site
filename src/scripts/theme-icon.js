@@ -72,18 +72,22 @@
     var ctx = canvas.getContext('2d');
     var pitch = 2, dot = 2, raf = 0, hover = false, shown = shapeFor(theme());
 
-    /* whole device pixels, so the dots stay sharp: with room for a gap on fine screens, touching on coarse ones */
+    /* supersampled smooth dots so the sun/moon icon stays crisp on both 1x and HiDPI screens */
     function size() {
-      var dpr = window.devicePixelRatio || 1;
-      pitch = Math.max(2, Math.round(1.9 * dpr));
-      dot = pitch >= 3 ? Math.round(pitch * 0.72) : pitch;
+      var dpr = Math.max(2, window.devicePixelRatio || 1);
+      pitch = Math.round(1.9 * dpr);
+      dot = pitch * 0.72;
       var side = (N + MARGIN * 2) * pitch;
       canvas.width = canvas.height = side;
       canvas.style.width = canvas.style.height = side / dpr + 'px';
       canvas.style.marginLeft = canvas.style.marginTop = -side / dpr / 2 + 'px';
     }
     function put(x, y) {
-      ctx.fillRect((Math.round(x) + MARGIN) * pitch, (Math.round(y) + MARGIN) * pitch, dot, dot);
+      var cx = (x + MARGIN + 0.5) * pitch;
+      var cy = (y + MARGIN + 0.5) * pitch;
+      ctx.beginPath();
+      ctx.arc(cx, cy, dot * 0.5, 0, Math.PI * 2);
+      ctx.fill();
     }
     function still() {
       ctx.clearRect(0, 0, canvas.width, canvas.height);

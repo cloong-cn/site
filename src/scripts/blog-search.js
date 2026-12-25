@@ -6,8 +6,9 @@
   var input = wrap.querySelector('input'), clear = wrap.querySelector('.search-clear');
   var pop = wrap.querySelector('[data-search-pop]');
   var toggle = document.querySelector('.bh-search-toggle');
+  var isInlineIndex = !!(wrap.dataset.searchEntries || wrap.dataset.searchUrl);
   var filter, items;
-  if (toggle) {
+  if (isInlineIndex) {
     var index, loading = false;
     function load(entries) {
       index = entries.map(function (p) {
@@ -18,7 +19,7 @@
     }
     if (wrap.dataset.searchEntries) load(JSON.parse(wrap.dataset.searchEntries));
     items = function () { return index; };
-    toggle.addEventListener('click', function () { showSearch(toggle.getAttribute('aria-expanded') !== 'true'); });
+    if (toggle) toggle.addEventListener('click', function () { showSearch(toggle.getAttribute('aria-expanded') !== 'true'); });
   } else {
     Site.searchEscape = esc;
     Site.archiveSearch = function (getItems, onFilter) {
@@ -29,6 +30,7 @@
     };
   }
   function showSearch(visible) {
+    if (!toggle) return;
     toggle.setAttribute('aria-expanded', String(visible));
     (visible ? input : toggle).focus();
   }
@@ -51,7 +53,7 @@
   function suggest() {
     var q = input.value.trim().toLowerCase();
     if (!q || document.activeElement !== input) { open(false); return; }
-    if (toggle && !index) {
+    if (isInlineIndex && !index) {
       if (loading) return;
       loading = true;
       pop.innerHTML = '<p class="none">正在搜索全部文章…</p>';
@@ -72,12 +74,12 @@
     /* titles that match come first, then the rest that match anywhere */
     var matches = items().filter(function (it) { return it.search.indexOf(q) >= 0; })
       .sort(function (a, b) { return (b.title.toLowerCase().indexOf(q) >= 0) - (a.title.toLowerCase().indexOf(q) >= 0); });
-    if (!matches.length && !toggle) { open(false); return; }
+    if (!matches.length && !isInlineIndex) { open(false); return; }
     var hits = matches.slice(0, 6);
     var summary = '共 ' + matches.length + ' 篇';
-    if (toggle) wrap.querySelector('[data-result-count]').textContent = summary;
+    if (isInlineIndex) wrap.querySelector('[data-result-count]').textContent = summary;
     pop.innerHTML = hits.length
-      ? (toggle ? '<p class="none" role="presentation">' + summary + '</p>' : '') + hits.map(function (it, i) { return '<a id="sr-' + i + '" role="option" aria-selected="false" href="' + esc(it.href) + '"><span class="t">' + mark(it.title, q) + '</span><span class="m">' + esc(it.date) + (it.tags.length ? '　' + esc(it.tags.join('、')) : '') + '</span></a>'; }).join('')
+      ? (isInlineIndex ? '<p class="none" role="presentation">' + summary + '</p>' : '') + hits.map(function (it, i) { return '<a id="sr-' + i + '" role="option" aria-selected="false" href="' + esc(it.href) + '"><span class="t">' + mark(it.title, q) + '</span><span class="m">' + esc(it.date) + (it.tags.length ? '　' + esc(it.tags.join('、')) : '') + '</span></a>'; }).join('')
       : '<p class="none">没有找到相关文章</p>';
     links = Array.prototype.slice.call(pop.querySelectorAll('a'));
     input.removeAttribute('aria-activedescendant');

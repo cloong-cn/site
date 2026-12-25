@@ -26,12 +26,20 @@ export function layout(cfg, ctx, page) {
     eagerness: 'moderate',
   }] }) : '';
   const hash = [inline, rules].filter(Boolean).map((s) => `'sha256-${createHash('sha256').update(s).digest('base64')}'`).join(' ');
+  const locUrl = String(cfg.here?.locationUrl || '').trim();
+  let locOrigin = '';
+  if (locUrl) {
+    try {
+      const u = new URL(locUrl);
+      if (u.protocol === 'https:' || u.protocol === 'http:') locOrigin = ' ' + u.origin;
+    } catch { /* relative path: covered by 'self' */ }
+  }
   const policy = page.csp
     ? `default-src 'self'; script-src 'self' ${hash}; style-src 'self'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'${page.connect ? ' ' + page.connect : ''}; object-src 'none'; base-uri 'none'; form-action 'self'`
-    : ctx.dev ? '' : `default-src 'self'; script-src 'self' ${hash}; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; media-src 'self' https:; font-src 'self'; connect-src 'self' https://api.open-meteo.com; frame-src https:; object-src 'none'; base-uri 'none'; form-action 'self'`;
+    : ctx.dev ? '' : `default-src 'self'; script-src 'self' ${hash}; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; media-src 'self' https:; font-src 'self'; connect-src 'self' https://api.open-meteo.com${locOrigin}; frame-src https:; object-src 'none'; base-uri 'none'; form-action 'self'`;
   const csp = policy ? `<meta http-equiv="Content-Security-Policy" content="${policy}">\n` : '';
   return `<!doctype html>
-<html lang="${esc(cfg.lang)}" data-theme="dark" data-nav-side="${side}">
+<html lang="${esc(cfg.lang)}" data-theme="dark" data-nav-side="${side}"${locUrl ? ` data-loc-src="${esc(locUrl)}"` : ''}>
 <head>
 <meta charset="utf-8">
 ${csp}<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">

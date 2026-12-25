@@ -27,6 +27,39 @@
   /* the web font arriving changes the links' widths */
   if (document.fonts && document.fonts.ready) document.fonts.ready.then(function () { place(true); });
   window.addEventListener('resize', function () { place(true); });
+
+  /* Home hero glass transition & article reading immersion (auto-hide topbar on downward scroll). */
+  var body = document.body;
+  var isHome = body.classList.contains('home');
+  var isPost = body.classList.contains('post');
+  if (isHome || isPost) {
+    var lastY = window.scrollY || 0, hidden = false, raf = 0;
+    function onScroll() {
+      raf = 0;
+      var y = Math.max(0, window.scrollY || 0);
+      if (isHome) {
+        body.classList.toggle('is-scrolled', y > window.innerHeight * 0.65);
+      }
+      if (isPost) {
+        var delta = y - lastY;
+        var nearBottom = y + window.innerHeight >= document.documentElement.scrollHeight - 120;
+        if (y < 96 || nearBottom) {
+          hidden = false;
+        } else if (delta > 16) {
+          hidden = true;
+        } else if (delta < -10) {
+          hidden = false;
+        }
+        body.classList.toggle('is-nav-hidden', hidden);
+        body.classList.toggle('is-reading-down', hidden);
+      }
+      lastY = y;
+    }
+    window.addEventListener('scroll', function () {
+      if (!raf) raf = requestAnimationFrame(onScroll);
+    }, { passive: true });
+    onScroll();
+  }
 })();
 
 /* Fade only edges that have more content to reveal. */

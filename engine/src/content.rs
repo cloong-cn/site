@@ -224,15 +224,38 @@ pub fn plan(meta: &Value, preview: bool) -> Plan {
     pages.push(json!(["blog", "/blog/"]));
     urls.push(("/blog/".into(), latest));
     urls.push((archive.into(), latest));
-    if posts
-        .iter()
-        .filter(visible)
-        .any(|p| p["series"] == "AI 周报")
-    {
-        urls.push((weekly.into(), latest));
-    }
-    for i in 0..wc {
-        pages.push(json!(["weekly", page(weekly, i), i]));
+    let mut section_extra_urls: Vec<(String, &str)> = vec![];
+    if let Some(sections) = meta["sections"].as_array() {
+        let mut idx = 0usize;
+        for sec in sections {
+            let base = text(sec, "path");
+            let count = sec["pages"].as_u64().unwrap_or(0) as usize;
+            let live = sec["live"] == true;
+            if live && count > 0 {
+                urls.push((base.into(), latest));
+                for i in 1..count {
+                    section_extra_urls.push((page(base, i), ""));
+                }
+            }
+            for i in 0..count {
+                pages.push(json!(["section", page(base, i), idx]));
+                idx += 1;
+            }
+        }
+    } else {
+        if posts
+            .iter()
+            .filter(visible)
+            .any(|p| p["series"] == "AI 周报")
+        {
+            urls.push((weekly.into(), latest));
+        }
+        for i in 0..wc {
+            pages.push(json!(["weekly", page(weekly, i), i]));
+        }
+        for i in 1..wc {
+            section_extra_urls.push((page(weekly, i), ""));
+        }
     }
     let mut taken = HashSet::from(["archive"]);
     for (i, p) in posts.iter().enumerate() {
@@ -259,11 +282,10 @@ pub fn plan(meta: &Value, preview: bool) -> Plan {
             urls.push((format!("/gallery/{}/", a[2].as_str().unwrap()), ""));
         }
     }
-    for (base, count) in [(archive, ac), (weekly, wc)] {
-        for i in 1..count {
-            urls.push((page(base, i), ""));
-        }
+    for i in 1..ac {
+        urls.push((page(archive, i), ""));
     }
+    urls.extend(section_extra_urls);
     pages.push(json!(["missing", "/404.html"]));
     if meta["admin"] == true {
         pages.extend([json!(["admin", "/_admin/"]), json!(["trap", "/_trap/"])]);

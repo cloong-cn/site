@@ -15,10 +15,11 @@
   var pending;
   function visitor(src) {
     if (pending) return pending;
-    // The static file is empty. An optional same-origin Worker supplies city-level IP data.
+    // The static file is empty. An optional Worker (same-origin or configured via data-loc-src) supplies city-level IP data.
+    var locUrl = document.documentElement.dataset.locSrc || '/visitor-location.json';
     var ctrl = window.AbortController ? new AbortController() : null;
     var timeout;
-    var remote = fetch('/visitor-location.json', { cache: 'no-store', credentials: 'omit', signal: ctrl && ctrl.signal })
+    var remote = fetch(locUrl, { cache: 'no-store', credentials: 'omit', signal: ctrl && ctrl.signal })
       .then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; });
     var limit = new Promise(function (done) {
       timeout = setTimeout(function () { if (ctrl) ctrl.abort(); done(null); }, 1500);

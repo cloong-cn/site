@@ -20,7 +20,7 @@ import katex from 'katex';
 import { layout } from '../src/templates/layout.mjs';
 import { ymd } from '../src/templates/util.mjs';
 import { homePage, workPage, aboutPage } from '../src/templates/home.mjs';
-import { blogHomePage, groupWeeks, pageUrl, archiveSize, weeklyPage, WEEKLY, isWeekly, archivePage, postPage, notFoundPage, adminPage, trapPage, redirectPage, commentsOn } from '../src/templates/blog.mjs';
+import { blogHomePage, groupWeeks, pageUrl, archiveSize, weeklyPage, streamPage, sectionFeedPage, getSections, defaultSection, sectionOf, WEEKLY, isWeekly, archivePage, postPage, notFoundPage, adminPage, trapPage, redirectPage, commentsOn } from '../src/templates/blog.mjs';
 import { galleryPage, albumPage } from '../src/templates/gallery.mjs';
 import { createMedia, ASSETS, ROOT } from './media.mjs';
 import { loadAlbums, preview } from './gallery.mjs';
@@ -397,7 +397,7 @@ async function loadPosts(sourceList = sources(), editing = false) {
 ` : codeBlock(t.text, t.lang)) }, extensions: [highlight, wikilink, footnoteDef, footnoteRef, mathBlock, mathInline] }); /* code coloured like Xcode, see highlight.mjs */
   const posts = [];
   for await (const { file, data, body: source, sourceKey } of sourceList) {
-    const body = source !== undefined && data.series === 'AI 周报' ? weeklyMarkdown(source) : source;
+    const body = source !== undefined && (data.section === 'weekly' || data.series === 'AI 周报') ? weeklyMarkdown(source) : source;
     if (data.draft === true && !DEV) continue;
     const slug = file.replace(/\.md$/, '').trim().replace(/\s+/g, '-');
     const text = body === undefined ? undefined : plainText(body);
@@ -427,6 +427,7 @@ async function loadPosts(sourceList = sources(), editing = false) {
       /* updated: a later day the article was changed; shown beside the date, and for search engines */
       updated: updated && date && updated > date ? updated : null,
       series: data.series ? String(data.series).trim() : '',
+      section: data.section ? String(data.section).trim() : '',
       tags: Array.isArray(data.tags) ? data.tags : data.tags ? [String(data.tags)] : [],
       description: data.description || parsed.summary || (firstPara.length > 120 ? firstPara.slice(0, 118) + '…' : firstPara),
       ...(worker ? { text, stats: body === undefined ? parsed.stats : undefined } : { minutes: readingMinutes(text), words: wordCount(text).total }),
@@ -645,7 +646,7 @@ async function buildAdminAssets(bundle, kdir) {
     if (!/export \{ \w+ as default \};/.test(src)) throw new Error(`highlight.js: ${l}.js is not shaped as expected`);
     hlJs += `(function () {\n${src.replace(/export \{ (\w+) as default \};/, `hljs.registerLanguage('${l}', $1);`)}\n})();\n`;
   }
-  hlJs += `window.SiteHighlight = (function () {\n${(await readFile(path.join(root, 'scripts/highlight.mjs'), 'utf8')).replace(/^import hljs from 'highlight\.js';$/m, '').replace(/^export /gm, '')}\nreturn { codeBlock: codeBlock };\n})();\n})();\n`;
+  hlJs += `window.SiteHighlight = (function () {\n${(await readFile(path.join(root, 'scripts/highlight.mjs'), 'utf8')).replace(/^import hljs from 'highlight\.js';$/m, '').replace(/^export /gm, '')}\nreturn { codeBlock: codeBlock, highlightTokens: highlightTokens };\n})();\n})();\n`;
   await emit('admin-highlight.js', Buffer.from(hlJs));
   await emit('admin.css', Buffer.from(minifyCss(await readFile(path.join(root, 'src/styles/admin.css'), 'utf8'))));
 }
@@ -811,9 +812,10 @@ function sitemap(posts) {
     return date > day ? date : day;
   }, '');
   const shown = albums.filter((a) => !a.draft);
-  const urls = [['/', latest], ['/about/', ''], ...(cfg.work?.projects?.length ? [['/work/', '']] : []), ['/blog/', latest], ['/blog/archive/', latest], ...(posts.some(isWeekly) ? [[WEEKLY, latest]] : []), ...posts.map((p) => [`/blog/${encodeURI(p.slug)}/`, ymd(p.updated || p.date)]), ...(shown.length ? [['/gallery/', '']] : []), ...shown.map((a) => [`/gallery/${encodeURI(a.slug)}/`, ''])];
+  const extraUrls = extraSectionPlans.flatMap((sp) =>
+    sp.items.some((p) => !p.draft) ? [[sp.section.path, latest], ...Array.from({ length: Math.max(0, sp.pages - 1) }, (_, i) => [pageUrl(sp.section.path, i + 2), ''])] : []);
+  const urls = [['/', latest], ['/about/', ''], ...(cfg.work?.projects?.length ? [['/work/', '']] : []), ['/blog/', latest], ['/blog/archive/', latest], ...extraUrls, ...posts.map((p) => [`/blog/${encodeURI(p.slug)}/`, ymd(p.updated || p.date)]), ...(shown.length ? [['/gallery/', '']] : []), ...shown.map((a) => [`/gallery/${encodeURI(a.slug)}/`, ''])];
   for (let i = 2; i <= archiveCount; i++) urls.push([pageUrl('/blog/archive/', i), '']);
-  for (let i = 2; i <= weeklyCount; i++) urls.push([pageUrl(WEEKLY, i), '']);
   return `<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
 ${urls.map(([u, d]) => `<url><loc>${cfg.url}${u}</loc>${d ? `<lastmod>${d}</lastmod>` : ''}</url>`).join('\n')}
@@ -840,7 +842,7 @@ const SAMPLE_OG = 'a4c7cbe7f3f72043'; /* og.jpg as it ships, with the placeholde
 async function checks(posts) {
   const notes = [];
   const pub = path.join(root, 'src/public');
-  const known = new Set(['/', '/about/', ...(cfg.work?.projects?.length ? ['/work/'] : []), '/blog/', '/blog/archive/', ...(posts.some(isWeekly) ? [WEEKLY] : []), '/rss.xml', '/sitemap.xml', '/robots.txt', '/404.html', ...posts.map((p) => `/blog/${p.slug}/`), '/gallery/', ...albums.map((a) => `/gallery/${a.slug}/`)]);
+  const known = new Set(['/', '/about/', ...(cfg.work?.projects?.length ? ['/work/'] : []), '/blog/', '/blog/archive/', ...activeSections.map((s) => s.path), '/rss.xml', '/sitemap.xml', '/robots.txt', '/404.html', ...posts.map((p) => `/blog/${p.slug}/`), '/gallery/', ...albums.map((a) => `/gallery/${a.slug}/`)]);
   notes.push(...albumNotes, ...linkNotes);
   if (posts.some((p) => p.slug === 'archive')) notes.push('文章 archive：这个网址是「全部文章」页用的，这篇文章会被它盖住，换一个文件名（网址）');
   for (const f of await readdir(pub, { recursive: true, withFileTypes: true })) {
@@ -939,22 +941,54 @@ const posts = await loadPosts();
 linkPosts(posts);
 if (!worker) relate(posts);
 const tags = tagIndex(posts);
+const allSections = getSections(cfg);
+const mainSection = defaultSection(cfg);
+const bySection = new Map(allSections.map((s) => [s.id, []]));
+for (const p of posts) {
+  const sec = sectionOf(p, cfg);
+  (bySection.get(sec.id) || bySection.get(mainSection.id)).push(p);
+}
+const notes = bySection.get(mainSection.id) || [];
 const issues = posts.filter(isWeekly);
-const notes = posts.filter(p => !isWeekly(p));
+const activeSections = allSections.filter((s) => s.id === mainSection.id || (bySection.get(s.id)?.length || 0) > 0);
+const STREAM_SIZE = 20;
+const extraSectionPlans = allSections
+  .filter((s) => s.id !== mainSection.id)
+  .map((section) => {
+    const items = bySection.get(section.id) || [];
+    if (section.layout === 'weekly') {
+      const grouped = groupWeeks(items);
+      return { section, items, weeks: grouped, pages: Math.ceil(grouped.length / 12) };
+    }
+    return { section, items, weeks: null, pages: Math.ceil(items.length / STREAM_SIZE) };
+  })
+  .filter((sp) => sp.pages > 0);
 /* project screenshots on the home page go through the same image pipeline */
 for (const p of cfg.work?.projects || []) if (p.image && p.image.startsWith('/')) p.media = await media.image(p.image);
 await buildAssets();
 
 const globalKey = createHash('sha256').update(JSON.stringify([cfg, files, new Date().getFullYear(), process.env.TZ])).digest('hex');
 const weeks = groupWeeks(issues);
+const extraPageEntries = extraSectionPlans.flatMap((sp) =>
+  Array.from({ length: sp.pages }, (_, i) => ({
+    path: pageUrl(sp.section.path, i + 1),
+    render: (ctx) => sp.section.layout === 'weekly'
+      ? weeklyPage(cfg, ctx, sp.items, sp.weeks.slice(i * 12, i * 12 + 12), i + 1, sp.pages, archiveIndex || posts, activeSections)
+      : sp.section.layout === 'stream'
+        ? streamPage(cfg, ctx, sp.section, sp.items, sp.items.slice(i * STREAM_SIZE, (i + 1) * STREAM_SIZE), i + 1, sp.pages, archiveIndex || posts, activeSections)
+        : sectionFeedPage(cfg, ctx, sp.section, sp.items, sp.items.slice(i * STREAM_SIZE, (i + 1) * STREAM_SIZE), i + 1, sp.pages, archiveIndex || posts, activeSections),
+  })));
 let weeklyCount, archiveCount, archiveIndex, pages;
 if (worker) {
   await send({
     origin: cfg.url, work: Boolean(cfg.work?.projects?.length), admin: Boolean(cfg.admin?.enabled),
     albums: albums.map(a => [a.slug, !a.draft, encodeURI(a.slug)]), weeks: weeks.length, archiveSize, weekly: WEEKLY,
+    sections: extraSectionPlans.map((sp) => ({
+      path: sp.section.path, pages: sp.pages, live: sp.items.some((p) => !p.draft),
+    })),
     posts: posts.map(p => ({
       slug: p.slug, url: encodeURI(p.slug), date: ymd(p.date), modified: ymd(p.updated || p.date),
-      series: p.series, tags: p.tags, aliases: p.aliases.filter(a => /^[\p{L}\p{N}][\p{L}\p{N}_.-]*$/u.test(a)),
+      series: p.series, section: sectionOf(p, cfg).id, tags: p.tags, aliases: p.aliases.filter(a => /^[\p{L}\p{N}][\p{L}\p{N}_.-]*$/u.test(a)),
       redirectable: /^[\p{L}\p{N}][\p{L}\p{N}_.-]{0,119}$/u.test(p.slug) && !p.slug.includes('..'), draft: p.draft, text: p.text, stats: p.stats,
     })),
   });
@@ -971,8 +1005,9 @@ if (worker) {
   archiveIndex = await searchIndex();
   const templates = {
     home: ctx => homePage(cfg, ctx, posts), about: ctx => aboutPage(cfg, ctx), work: ctx => workPage(cfg, ctx),
-    blog: ctx => blogHomePage(cfg, ctx, notes, tagIndex(notes), issues, archiveIndex || posts),
-    weekly: (ctx, i) => weeklyPage(cfg, ctx, issues, weeks.slice(i * 12, i * 12 + 12), i + 1, weeklyCount, archiveIndex || posts),
+    blog: ctx => blogHomePage(cfg, ctx, notes, tagIndex(notes), issues, archiveIndex || posts, activeSections),
+    weekly: (ctx, i) => weeklyPage(cfg, ctx, issues, weeks.slice(i * 12, i * 12 + 12), i + 1, weeklyCount, archiveIndex || posts, activeSections),
+    section: (ctx, i) => extraPageEntries[i].render(ctx),
     article: (ctx, i) => postPage(cfg, ctx, posts[i], posts[i + 1], posts[i - 1]),
     archive: (ctx, i) => archivePage(cfg, ctx, posts, tags, i + 1, archiveCount, archiveIndex),
     gallery: ctx => galleryPage(cfg, ctx, albums), album: (ctx, i) => albumPage(cfg, ctx, albums[i]),
@@ -998,11 +1033,8 @@ async function nodePages() {
     { path: '/', render: (ctx) => homePage(cfg, ctx, posts) },
     { path: '/about/', render: (ctx) => aboutPage(cfg, ctx) },
     ...(cfg.work?.projects?.length ? [{ path: '/work/', render: (ctx) => workPage(cfg, ctx) }] : []),
-    { path: '/blog/', render: (ctx) => blogHomePage(cfg, ctx, notes, tagIndex(notes), issues, archiveIndex || posts) },
-    ...Array.from({ length: weeklyCount }, (_, i) => ({
-      path: pageUrl(WEEKLY, i + 1),
-      render: ctx => weeklyPage(cfg, ctx, issues, weeks.slice(i * 12, i * 12 + 12), i + 1, weeklyCount, archiveIndex || posts),
-    })),
+    { path: '/blog/', render: (ctx) => blogHomePage(cfg, ctx, notes, tagIndex(notes), issues, archiveIndex || posts, activeSections) },
+    ...extraPageEntries,
     ...posts.map((p, i) => ({ post: p, index: i, path: `/blog/${p.slug}/`, render: (ctx) => postPage(cfg, ctx, p, posts[i + 1], posts[i - 1]) })),
     /* after the articles, so an article that happens to be called "archive" cannot take its place (checks() warns) */
     ...Array.from({ length: archiveCount }, (_, i) => ({

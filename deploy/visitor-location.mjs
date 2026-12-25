@@ -1,7 +1,12 @@
-// Bind only to <proxied-host>/visitor-location.json. Never put visitor data in shared caches.
+// Bind to <proxied-host>/visitor-location.json (or a dedicated Cloudflare Custom Domain).
+// Never put visitor data in shared caches.
 export default {
   async fetch(request) {
-    const headers = { 'Cache-Control': 'private, no-store', 'CDN-Cache-Control': 'no-store' };
+    const headers = {
+      'Cache-Control': 'private, no-store',
+      'CDN-Cache-Control': 'no-store',
+      'Access-Control-Allow-Origin': '*',
+    };
     if (request.method !== 'GET' || new URL(request.url).pathname !== '/visitor-location.json') {
       return new Response(null, { status: 404, headers });
     }

@@ -54,7 +54,7 @@ export function latestPosts(posts, ctx) {
   return `<section class="latest" id="latest" aria-labelledby="latest-heading">
 <header><h2 id="latest-heading">最新文章</h2><a class="text-link" href="${ctx.href('/blog/archive/')}">全部文章${icon.arrow}</a></header>
 <ol>${posts.slice(0, 3).map(p => `<li><a class="row" href="${ctx.href('/blog/' + p.slug + '/')}">
-<time datetime="${ymd(p.date)}">${ymd(p.date)}</time><h3 class="row-title">${esc(p.title)}</h3>${icon.external}</a></li>`).join('')}</ol>
+<time datetime="${ymd(p.date)}">${ymd(p.date)}</time><h3 class="row-title">${p.draft ? '<span class="row-draft">草稿</span>' : ''}${esc(p.title)}</h3>${icon.arrow}</a></li>`).join('')}</ol>
 </section>`;
 }
 

@@ -573,7 +573,7 @@ fn pages(site: &mut Site, all: &[V], albums: &[V]) -> Result<()> {
     let name = field(cfg, "name");
     let rows = all.iter().take(3).map(|p| format!(
         r#"<li><a class="row" href="/blog/{}/"><time datetime="{date}">{date}</time><h3 class="row-title">{}</h3>{}</a></li>"#,
-        field(p, "slug"), field(p, "title"), text(&site.parts, "external"), date = field(p, "date")
+        field(p, "slug"), field(p, "title"), text(&site.parts, "arrow"), date = field(p, "date")
     )).collect::<String>();
     let latest = if rows.is_empty() { String::new() } else {
         fill(text(&site.parts, "latest"), json!({"ROWS":rows}))
@@ -1251,7 +1251,7 @@ fn blog_index(site: &Site, notes: &[&V], issues: bool, search: &str) -> String {
                     .unwrap_or_default(),
                 reading_minutes(row),
                 date.strip_prefix(&year).unwrap_or(&date),
-                text(&site.parts, "external"),
+                text(&site.parts, "arrow"),
             )
         }
     }

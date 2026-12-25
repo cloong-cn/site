@@ -1,4 +1,4 @@
-/* The blog index loads only the scripts for browsing posts and drawing the feature. */
+/* The blog index: tag filtering, newest/oldest sorting, and compact Now disclosure. */
 (function () {
   'use strict';
   var home = document.querySelector('[data-blog-home]');
@@ -9,77 +9,94 @@
     return;
   }
 
+  var totalPosts = Number(home.dataset.totalPosts) || 0;
   var topics = home.querySelectorAll('[data-topic]');
+  var feed = home.querySelector('.bh-feed');
+  var countEl = home.querySelector('[data-post-count]');
+  var feature = home.querySelector('.feature');
   var rows = Array.from(home.querySelectorAll('[data-topics]'), function (row) {
     var label = row.querySelector('.row-tag');
-    return { el: row, tags: JSON.parse(row.dataset.topics), label: label, primary: label ? label.textContent : '' };
+    return {
+      el: row,
+      tags: JSON.parse(row.dataset.topics),
+      order: Number(row.dataset.order) || 0,
+      label: label,
+      primary: label ? label.textContent : '',
+    };
   });
+
+  function applyTopic(link) {
+    var tag = link.dataset.topic, count = 0;
+    topics.forEach(function (item) { item.removeAttribute('aria-current'); });
+    link.setAttribute('aria-current', 'true');
+    if (feature) feature.hidden = !!tag;
+    rows.forEach(function (row) {
+      row.el.hidden = !row.tags.includes(tag);
+      if (!row.el.hidden) {
+        if (row.label) row.label.textContent = tag || row.primary;
+        count++;
+      }
+    });
+    if (countEl) countEl.textContent = tag ? (tag + ' · 共 ' + count + ' 篇') : ('共 ' + (totalPosts || count) + ' 篇');
+    var allPosts = home.querySelector('[data-all-posts]');
+    if (allPosts) allPosts.href = link.href;
+    var status = home.querySelector('[data-filter-status]');
+    if (status) status.textContent = (tag || '全部') + '，显示 ' + count + ' 篇文章';
+  }
+
   topics.forEach(function (link) {
     link.addEventListener('click', function (e) {
       if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || e.button) return;
       e.preventDefault();
-      var tag = link.dataset.topic, count = 0;
-      topics.forEach(function (item) { item.removeAttribute('aria-current'); });
-      link.setAttribute('aria-current', 'true');
-      rows.forEach(function (row) {
-        row.el.hidden = !row.tags.includes(tag);
-        if (!row.el.hidden) {
-          if (row.label) row.label.textContent = tag || row.primary;
-          count++;
-        }
-      });
-      home.querySelector('[data-all-posts]').href = link.href;
-      home.querySelector('[data-filter-status]').textContent = (tag || '全部') + '，显示 ' + count + ' 篇文章';
+      if (link.getAttribute('aria-current') === 'true' && link.dataset.topic) {
+        var allLink = home.querySelector('[data-topic=""]');
+        if (allLink) { applyTopic(allLink); return; }
+      }
+      applyTopic(link);
     });
   });
 
-  var toggle = home.querySelector('.now-toggle'), details = home.querySelector('.now-details');
-  var small = matchMedia('(max-width: 799px)');
-  function disclosure(open) {
-    toggle.setAttribute('aria-expanded', String(open));
-    details.inert = small.matches && !open;
-  }
-  toggle.addEventListener('click', function () { disclosure(toggle.getAttribute('aria-expanded') !== 'true'); });
-  function sync() { disclosure(toggle.getAttribute('aria-expanded') === 'true'); }
-  small.addEventListener('change', sync);
-  sync();
-
-  var feature = home.querySelector('.feature');
-  var canvas = feature && feature.querySelector('canvas');
-  var scene = canvas && Site.scene.create(canvas);
-  if (scene) {
-    /* Keep the moon in the right-hand margin of the text, even as the title wraps. */
-    var lastWidth, lastHeight, lastRatio;
-    var draw = function () {
-      var w = canvas.clientWidth, h = canvas.clientHeight;
-      var dpr = Site.scene.pixelRatio(w, h);
-      if (!w || !h || (w === lastWidth && h === lastHeight && dpr === lastRatio)) return;
-      lastWidth = w; lastHeight = h; lastRatio = dpr;
-      canvas.width = Math.round(w * dpr);
-      canvas.height = Math.round(h * dpr);
-      var radius = w * 1.18;
-      scene.draw({
-        w: w, h: h, dpr: dpr, day: false,
-        R: radius, cx: w * 1.06, cy: radius + h * 0.59,
-        lx: w * 0.81, ly: h * 0.53, lr: Math.min(20, w * 0.027),
-        leak: 0.08, px: -1e4, py: -1e4, pon: 0, mx: 0, my: 0, ma: 0, mi: 0,
+  /* Newest / Oldest sorting for the visible article stream */
+  var sortBtns = home.querySelectorAll('[data-sort]');
+  if (feed && sortBtns.length) {
+    sortBtns.forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var mode = btn.dataset.sort;
+        sortBtns.forEach(function (b) { b.setAttribute('aria-pressed', String(b === btn)); });
+        var sorted = rows.slice().sort(function (a, b) {
+          return mode === 'oldest' ? b.order - a.order : a.order - b.order;
+        });
+        sorted.forEach(function (r) { feed.appendChild(r.el); });
       });
-    };
-    draw();
-    if ('ResizeObserver' in window) new ResizeObserver(draw).observe(canvas);
-    else window.addEventListener('resize', draw);
+    });
   }
 
-  var reduce = matchMedia('(prefers-reduced-motion: reduce)');
-  if (feature && matchMedia('(hover: hover) and (pointer: fine)').matches) {
-    var media = feature.querySelector('.feature-media');
-    feature.addEventListener('pointermove', function (e) {
-      if (reduce.matches || e.pointerType !== 'mouse') return;
-      var bounds = feature.getBoundingClientRect();
-      var x = (e.clientX - bounds.left) / bounds.width - 0.5;
-      var y = (e.clientY - bounds.top) / bounds.height - 0.5;
-      media.style.transform = 'translate(' + x * 14 + 'px,' + y * 10 + 'px)';
+  var toggle = home.querySelector('.now-toggle'), details = home.querySelector('.now-details');
+  if (toggle && details) {
+    var small = matchMedia('(max-width: 859px)');
+    function disclosure(open) {
+      toggle.setAttribute('aria-expanded', String(open));
+      details.inert = small.matches && !open;
+    }
+    toggle.addEventListener('click', function () { disclosure(toggle.getAttribute('aria-expanded') !== 'true'); });
+    function sync() { disclosure(toggle.getAttribute('aria-expanded') === 'true'); }
+    small.addEventListener('change', sync);
+    sync();
+  }
+
+  var backtop = home.querySelector('[data-backtop]');
+  if (backtop) {
+    var btRaf = 0;
+    function syncTop() {
+      btRaf = 0;
+      backtop.hidden = (window.scrollY || 0) < 360;
+    }
+    window.addEventListener('scroll', function () {
+      if (!btRaf) btRaf = requestAnimationFrame(syncTop);
+    }, { passive: true });
+    backtop.addEventListener('click', function () {
+      window.scrollTo({ top: 0, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
     });
-    feature.addEventListener('pointerleave', function () { media.style.transform = ''; });
+    syncTop();
   }
 })();

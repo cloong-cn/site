@@ -27,7 +27,7 @@ const SEMANTIC = new Set(['java', 'kotlin', 'scala', 'groovy', 'gradle', 'csharp
 const ANNOTATED = new Set(['java', 'kotlin', 'scala', 'groovy']);
 
 const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-const unesc = (s) => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#x27;/g, "'").replace(/&amp;/g, '&');
+const unesc = (s) => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#(?:x27|39);/gi, "'").replace(/&amp;/g, '&');
 
 const canonical = new Map();
 function languageOf(lang) {
@@ -172,4 +172,35 @@ export function codeBlock(text, info) {
     ? `<button class="code-fold" type="button" aria-expanded="false" hidden><span class="code-fold-label">展开全部代码</span><span class="code-fold-n">共 ${n} 行</span><svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path d="M6 9.5l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>`
     : '';
   return `<div class="${cls.join(' ')}" style="${style}"${folds ? ` data-lines="${n}"` : ''}><div class="code-head">${head}</div><pre><code class="hljs${id ? ` language-${id}` : ''}">${body}</code></pre>${fold}</div>\n`;
+}
+
+/* token ranges for the live editor: reuses the exact Xcode highlight passes above */
+export function highlightTokens(text, info) {
+  const { lang } = parseInfo(info);
+  const id = PLAIN.has(lang) ? null : languageOf(lang);
+  if (!id || !text) return null;
+  let html = colour(text, id);
+  if (id === 'bash') {
+    const rows = lines(html).map((l, i, arr) =>
+      i && /\\$/.test(arr[i - 1]) ? l : l.replace(/^(\s*)([A-Za-z_][\w.+-]*)(?=\s|$)/, '$1<span class="x-cmd">$2</span>'));
+    html = rows.join('\n');
+  }
+  const spans = [];
+  const stack = [];
+  let pos = 0;
+  for (const tok of html.match(/<span class="[^"]*">|<\/span>|[^<]+/g) || []) {
+    if (tok.startsWith('<span')) {
+      stack.push(tok.slice(13, -2));
+    } else if (tok === '</span>') {
+      stack.pop();
+    } else {
+      const len = unesc(tok).length;
+      if (len > 0 && stack.length) {
+        const end = Math.min(text.length, pos + len);
+        if (end > pos) spans.push([pos, end, stack.join(' ')]);
+      }
+      pos += len;
+    }
+  }
+  return { lang: id, spans };
 }

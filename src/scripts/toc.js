@@ -118,8 +118,28 @@
 
   var last = -1, lastPct = -1, panel, toggle, wheel, reading = 0;
   var rows, track, list, view, pct, left, minutes, height, positions = [8];
-  var step = 46, position = 0, slide, shift, maxShift;
-  var mode, curve, expanded = false, compact = false, motionTimer;
+  var step = 46, position = 0, slide, shift, maxShift, bulge = 55;
+  var mode, expanded = false, compact = false, motionTimer;
+  function arcPath(end, ctrl) { return 'M' + end + ' 0 Q' + ctrl + ' 320 ' + end + ' 640'; }
+  function arcForHeight(h) {
+    if (!h || h >= 460) return 55;
+    return Math.round(55 * Math.pow(h / 460, 1.6) * 10) / 10;
+  }
+  function paintCurve() {
+    var listMode = isList();
+    var b = listMode ? 0 : bulge;
+    var end = +(16 + b).toFixed(1), ctrl = +(16 - b).toFixed(1);
+    var d = arcPath(end, ctrl);
+    track.querySelectorAll('.orbit-ahead, .orbit-done').forEach(function (path) { path.setAttribute('d', d); });
+    var echo = track.querySelector('.orbit-echo');
+    if (echo && !listMode) {
+      var k = 0.45 + 0.55 * (b / 55);
+      var e1 = +(14 * k).toFixed(1), e2 = +(7 * k).toFixed(1);
+      echo.setAttribute('d', arcPath(+(end - e1).toFixed(1), +(ctrl - e1).toFixed(1)) + ' ' +
+        arcPath(+(end - e2).toFixed(1), +(ctrl - e2).toFixed(1)));
+    }
+    rail.style.setProperty('--arc-end', end + 'px');
+  }
   if (rail) {
     rows = Array.from(rail.querySelectorAll('li'));
     view = rail.querySelector('.orbit-window');
@@ -130,7 +150,6 @@
     panel = document.querySelector('.orbit-panel');
     toggle = document.querySelector('.orbit-toggle');
     mode = rail.querySelector('.orbit-mode');
-    curve = track.querySelector('.orbit-ahead').getAttribute('d');
     list = track.querySelector('ol');
     rows.forEach(function (row, k) {
       row.classList.toggle('orbit-sub', links[k + 1].dataset.level === '3');
@@ -224,9 +243,7 @@
   function isList() { return compact || expanded; }
   function setMode() {
     rail.classList.toggle('is-list', isList());
-    track.querySelectorAll('.orbit-ahead, .orbit-done').forEach(function (path) {
-      path.setAttribute('d', isList() ? 'M16 0 Q16 320 16 640' : curve);
-    });
+    paintCurve();
     mode.setAttribute('aria-expanded', String(expanded));
     mode.querySelector('span').textContent = expanded ? '弧形目录' : '全部章节';
   }
@@ -281,7 +298,7 @@
   /* Move a single set of headings along a fixed curve. Only the visible
      ticks need new horizontal coordinates when the window moves. */
   function center(index) { return 8 + (index < 1 ? index / 2 : index - .5) * step; }
-  function xAt(y) { return 16 + 55 * Math.pow(2 * y / height - 1, 2); }
+  function xAt(y) { return 16 + bulge * Math.pow(2 * y / height - 1, 2); }
   function drawArc(index, focus) {
     position = Math.max(0, Math.min(N - 1, index));
     var offset = Math.max(0, Math.min(maxShift, center(focus || position) - height / 2));
@@ -332,6 +349,8 @@
     if (!isList()) {
       if (!layout) return follow(active);
       height = view.clientHeight;
+      bulge = arcForHeight(height);
+      paintCurve();
       maxShift = Math.max(0, rows.length * step + 16 - height);
       shift = null;
       drawArc(active);

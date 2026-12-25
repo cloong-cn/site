@@ -14,7 +14,10 @@ export default {
   url: process.env.BLOG_ORIGIN || '',
 
   // 显示访客时钟，保留旧配置中留空隐藏的行为。
-  here: { timeZone: 'visitor' },
+  // 如果博客直连自己服务器、单独用 Cloudflare Worker 自定义域做 IP 定位，
+  // 把 locationUrl 设为完整地址（或设置环境变量 VISITOR_LOCATION_URL），例如：
+  // 'https://location.blog.example.com/visitor-location.json'
+  here: { timeZone: 'visitor', locationUrl: process.env.VISITOR_LOCATION_URL || '' },
   lang: 'zh-CN',
 
   // 图集时间轴默认在屏幕哪一侧：'left' | 'right'。访客也可以在导航面板底部自己切换，会记在他的浏览器里
@@ -34,6 +37,17 @@ export default {
   admin: {
     enabled: true,
   },
+
+  // 博客栏目配置：后期要加新栏目（如「读书笔记」「项目日志」）直接在这里加一项即可。
+  // layout 可选：
+  // - 'feed'   : 标准长文流（置顶卡片 + 摘要列表 + 标签筛选，默认主栏目）
+  // - 'weekly' : 按自然周分组的周报列表
+  // - 'stream' : 短内容流（列表里直接全文展开，适合「随手发 / 碎碎念」）
+  blogSections: [
+    { id: 'notes', label: '技术笔记', path: '/blog/', layout: 'feed', default: true },
+    { id: 'weekly', label: 'AI 周报', path: '/blog/series/ai-weekly/', layout: 'weekly', matchSeries: 'AI 周报', description: '每周整理 AI 领域的新工具、研究与实践。' },
+    { id: 'moments', label: '随手发', path: '/blog/moments/', layout: 'stream', description: '零碎的想法、灵感与日常随记。' },
+  ],
 
   ...content,
 };

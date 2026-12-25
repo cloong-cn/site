@@ -41,7 +41,7 @@ export async function frontend(config, ctx, out) {
   const missing = '<main' + notFoundPage(cfg, ctx).body.split('<main')[1]
     .replace('<footer', '@@LATEST@@<footer');
   const weeklyHeader = blogHeader(ctx, WEEKLY, '', true, []).replace('data-search-entries="[]"', '@@SEARCH@@');
-  const parts = { fontDigest: await prepareFonts(out), latest, missing, weeklyHeader, footer: footer(cfg, ctx), external: icon.external, imageDigest: images.digest('hex'), ruler, blog: blog([]), withWeekly: blog([{}]), files: ctx.files, shell, orbit, archive: '<main' + archive, home: homePage(cfg, ctx).body.replace('<footer', '@@LATEST@@<footer'),
+  const parts = { fontDigest: await prepareFonts(out), latest, missing, weeklyHeader, footer: footer(cfg, ctx), external: icon.external, arrow: icon.arrow, imageDigest: images.digest('hex'), ruler, blog: blog([]), withWeekly: blog([{}]), files: ctx.files, shell, orbit, archive: '<main' + archive, home: homePage(cfg, ctx).body.replace('<footer', '@@LATEST@@<footer'),
     share: shareButton(), comments: comments(cfg, ctx, { slug: 'NATIVESLUG' }),
     nav: Object.fromEntries(['blog','work','about','gallery','missing'].map(current => [current, topNav(cfg,ctx,{ current })])) };
   await writeFile(out + '/frontend.json', JSON.stringify(parts));

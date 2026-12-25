@@ -22,59 +22,64 @@ function byYear(posts) {
 
 /* ------------------------------------------------------------------ the blog's front page */
 
-/* A pinned article takes precedence over the latest post. Its own artwork takes precedence over the night sky. */
+/* Compact featured/pinned card at the top of the left feed column. */
 function feature(p, ctx) {
-  const media = p.thumb
-    ? picture(p.thumb, ctx.asset(''), { sizes: '(max-width: 700px) 100vw, 640px', eager: true })
-    : '<canvas data-live="night" aria-hidden="true"></canvas>';
-  return `<a class="feature" href="${ctx.href(`${BLOG}${p.slug}/`)}">
-<div class="feature-media">${media}</div>
-<p class="feature-meta">${p.draft ? '草稿' : p.pinned ? '置顶文章' : '最新文章'} · ${p.minutes} 分钟<time datetime="${ymd(p.date)}">${longDate(p.date)}</time></p>
+  const badge = p.draft ? '草稿' : p.pinned ? '置顶文章' : '最新文章';
+  const tags = (p.tags || []).slice(0, 3).map((t) => `<span class="feed-tag">${esc(t)}</span>`).join('');
+  return `<a class="feature${p.pinned ? ' is-pinned' : ''}" href="${ctx.href(`${BLOG}${p.slug}/`)}">
+<div class="feature-top"><span class="feature-badge">${badge}</span><span class="feature-read num">${p.minutes} 分钟阅读</span></div>
 <h2 class="feature-title">${esc(p.title)}</h2>
 ${p.description ? `<p class="feature-desc">${esc(p.description)}</p>` : ''}
-<p class="feature-foot">阅读全文${icon.arrow}</p>
+<div class="feature-foot"><time class="num" datetime="${ymd(p.date)}">${longDate(p.date)}</time>${tags ? `<span class="feed-tags">${tags}</span>` : ''}<span class="feature-go">阅读全文${icon.arrow}</span></div>
 </a>`;
 }
 
-/* Keep five recent results per topic, sharing rows for posts with multiple tags.
-   The featured post is omitted only in the default view. */
-function recentPosts(posts, first, tags, ctx) {
+/* Main article stream with summaries; up to 12 posts per view, sortable newest/oldest. */
+function recentPosts(posts, first, ctx) {
   const counts = new Map();
   const rows = [];
   const year = new Date().getFullYear();
-  for (const p of posts) {
+  const LIMIT = 12;
+  for (let i = 0; i < posts.length; i++) {
+    const p = posts[i];
     const filters = [];
     for (const t of [p !== first ? '' : null, ...p.tags]) {
       if (t == null) continue;
       const count = counts.get(t) || 0;
-      if (count < 5) {
+      if (count < LIMIT) {
         filters.push(t);
         counts.set(t, count + 1);
       }
     }
     if (!filters.length) continue;
     const date = p.date.getFullYear() === year ? md(p.date) : ymd(p.date);
-    rows.push(`<li data-topics="${esc(JSON.stringify(filters))}"${filters.includes('') ? '' : ' hidden'}>
-<a class="row" href="${ctx.href(`/blog/${p.slug}/`)}">
-<h3 class="row-title">${p.draft ? '<span class="row-draft">草稿</span>' : ''}${esc(p.title)}</h3>
-<span class="row-meta">${p.tags[0] ? `<span class="row-tag">${esc(p.tags[0])}</span>` : ''}<span>${p.minutes} 分钟</span><time datetime="${ymd(p.date)}">${date}</time></span>
-${icon.external}
+    const primaryTags = p.tags.slice(0, 3);
+    const extraTags = p.tags.length > 3 ? `<span class="feed-tag-more">+${p.tags.length - 3}</span>` : '';
+    rows.push(`<li data-topics="${esc(JSON.stringify(filters))}" data-order="${i}"${filters.includes('') ? '' : ' hidden'}>
+<a class="feed-row" href="${ctx.href(`/blog/${p.slug}/`)}">
+<h3 class="feed-title">${p.draft ? '<span class="row-draft">草稿</span>' : ''}${esc(p.title)}</h3>
+${p.description ? `<p class="feed-desc">${esc(p.description)}</p>` : ''}
+<div class="feed-meta"><time class="num" datetime="${ymd(p.date)}">${date}</time>${primaryTags.length ? `<span class="feed-tags">${primaryTags.map((t, k) => `<span class="feed-tag${k === 0 ? ' row-tag' : ''}">${esc(t)}</span>`).join('')}${extraTags}</span>` : ''}<span class="feed-right"><span class="num">${p.minutes} 分钟</span>${icon.arrow}</span></div>
 </a></li>`);
   }
   const archive = ctx.href(ARCHIVE);
-  return `<section class="bh-recent" aria-labelledby="bh-recent">
-<header class="bh-sec-head"><h2 id="bh-recent">最近更新</h2>
-<a class="text-link" href="${archive}" data-all-posts>全部文章${icon.arrow}</a></header>
-${tags.length ? `<nav class="topics" aria-label="按主题筛选">
-<a href="${archive}" data-topic="" aria-current="true">全部</a>
-${tags.map(({name}) => `<a href="${tagHref(ctx, name)}" data-topic="${esc(name)}">${esc(name)}</a>`).join('\n')}
-</nav>` : ''}
-<ol class="post-list">${rows.join('\n')}</ol>
+  return `<section class="bh-recent" aria-label="文章列表">
+<div class="bh-bar">
+<span class="bh-count" data-post-count>共 ${posts.length} 篇</span>
+<div class="bh-bar-right">
+<div class="bh-sort" role="group" aria-label="排序方式">
+<button type="button" data-sort="newest" aria-pressed="true">最新</button>
+<button type="button" data-sort="oldest" aria-pressed="false">最早</button>
+</div>
+<a class="bh-bar-all" href="${archive}" data-all-posts>全部文章${icon.arrow}</a>
+</div>
+</div>
+<ol class="post-list bh-feed">${rows.join('\n')}</ol>
 <span class="sr-only" role="status" data-filter-status></span>
 </section>`;
 }
 
-/* A personal update can stand on its own if the author has not shared a time zone. */
+/* Slim sidebar "Now" card: note, compact city/clock, and clickable weather strip for 7-day forecast. */
 function now(cfg, ctx) {
   const note = cfg.hero?.now?.trim();
   const zone = cfg.here?.timeZone;
@@ -87,16 +92,21 @@ ${zone ? `<span class="now-mini-clock" hidden><span data-mini-city></span> <b cl
 </button>
 <div id="now-details" class="now-details"><div class="now-clip">
 <div class="now-card">
+<div class="now-head">
 <h2 id="bh-now" class="now-label">此刻</h2>
+</div>
 ${zone ? `<div class="w-time" data-w-time data-tz-src="${ctx.asset(ctx.files['tz.json'])}" hidden>
-<p class="now-location"><span></span><span data-w-diff></span></p>
-<p class="now-clock num" data-w-clock></p>
-<p class="now-date num" data-w-date></p>
+<div class="now-time-row">
+<span class="now-location"><span></span><span data-w-diff></span></span>
+<span class="now-clock num" data-w-clock></span>
+</div>
+<span class="now-date num" data-w-date hidden></span>
 <div class="now-sun" hidden>
 <svg class="w-arc" viewBox="0 0 300 64" aria-hidden="true"><line class="w-arc-ground" x1="0" y1="32" x2="300" y2="32"/><path class="w-arc-track"/><path class="w-arc-done"/><circle class="w-arc-sun" r="5"/></svg>
 <p class="now-light num"><span data-w-rise></span><span data-w-set></span></p>
 </div>
 </div>` : ''}
+${note ? `<p class="now-note">${esc(note)}</p>` : ''}
 <div class="now-weather w-weather" data-w-weather data-tz-src="${ctx.asset(ctx.files['tz.json'])}" data-sky="none">
 <div class="w-sky" aria-hidden="true"><canvas class="w-sky-fx"></canvas></div>
 <div class="now-forecast" hidden>
@@ -106,29 +116,86 @@ ${zone ? `<div class="w-time" data-w-time data-tz-src="${ctx.asset(ctx.files['tz
 <div class="weather-status"><span role="status" data-w-status>正在获取天气…</span><button type="button" data-w-retry hidden>重试</button></div>
 <button class="w-hit" type="button" data-w-week-open aria-haspopup="dialog" aria-label="查看 7 天天气预报" hidden></button>
 </div>
-${note ? `<p class="now-note">${esc(note)}</p>` : ''}
 </div>
 </div></div>
 </section>`;
 }
 
+function sidebarTools(ctx, tags, totalCount, allPosts) {
+  const archive = ctx.href(ARCHIVE);
+  const searchData = typeof allPosts === 'string'
+    ? `data-search-url="${esc(ctx.asset(allPosts))}"`
+    : `data-search-entries="${esc(JSON.stringify(allPosts.map(p => [p.slug, p.title, ymd(p.date), p.tags || [], p.description, ctx.preview ? ctx.href(BLOG + p.slug + '/') : null])))}"`;
+  return `<section class="bh-tool-card" aria-label="搜索与标签">
+<form class="bh-search" id="bh-search" data-search-wrap ${searchData} action="${archive}" method="get" role="search">
+${icon.search}<label class="sr-only" for="bh-q">搜索文章</label>
+<input id="bh-q" name="q" type="search" placeholder="搜索文章…" autocomplete="off" enterkeyhint="search" role="combobox" aria-expanded="false" aria-autocomplete="list" aria-controls="search-pop">
+<button type="button" class="search-clear" hidden aria-label="清除搜索">×</button>
+<div class="search-pop" id="search-pop" role="listbox" aria-label="搜索结果" data-search-pop hidden></div>
+<span class="sr-only" role="status" data-result-count></span>
+</form>
+${tags.length ? `<nav class="bh-tags" aria-label="按标签筛选">
+<a class="tag-pill" href="${archive}" data-topic="" aria-current="true">全部 <span class="num">(${totalCount})</span></a>
+${tags.map(({ name, count }) => `<a class="tag-pill" href="${tagHref(ctx, name)}" data-topic="${esc(name)}">${esc(name)} <span class="num">(${count})</span></a>`).join('\n')}
+</nav>` : ''}
+<div class="bh-tool-foot">
+<a href="${archive}">全部归档${icon.arrow}</a>
+<a href="${ctx.href('/rss.xml')}" aria-label="RSS 订阅">RSS</a>
+</div>
+</section>`;
+}
+
 export const WEEKLY = '/blog/series/ai-weekly/';
-export const isWeekly = (post) => post.series === 'AI 周报';
+export const DEFAULT_SECTIONS = [
+  { id: 'notes', label: '技术笔记', path: '/blog/', layout: 'feed', default: true },
+  { id: 'weekly', label: 'AI 周报', path: WEEKLY, layout: 'weekly', matchSeries: 'AI 周报', description: '每周整理 AI 领域的新工具、研究与实践。' },
+  { id: 'moments', label: '随手发', path: '/blog/moments/', layout: 'stream', description: '零碎的想法、灵感与日常随记。' },
+];
+export function getSections(cfg) {
+  const list = Array.isArray(cfg?.blogSections) && cfg.blogSections.length ? cfg.blogSections : DEFAULT_SECTIONS;
+  return list;
+}
+export function defaultSection(cfg) {
+  const list = getSections(cfg);
+  return list.find((s) => s.default) || list[0];
+}
+export function sectionOf(post, cfg) {
+  const list = getSections(cfg);
+  const explicit = String(post?.section || '').trim();
+  if (explicit) {
+    const hit = list.find((s) => s.id === explicit);
+    if (hit) return hit;
+  }
+  if (post?.series) {
+    const bySeries = list.find((s) => s.matchSeries && s.matchSeries === post.series);
+    if (bySeries) return bySeries;
+  }
+  return defaultSection(cfg);
+}
+export const isWeekly = (post) => post?.section === 'weekly' || post?.series === 'AI 周报';
 
 function issueName(post) {
   return esc(post.title.replace(/^AI 周报 · \d+ 第 \d+ 周｜/, ''));
 }
 
-export function blogHeader(ctx, current, lead, count, posts) {
+function sectionNav(ctx, current, activeSections) {
+  if (!activeSections || activeSections.length < 2) {
+    const cur = activeSections?.[0];
+    return `<h1 class="bh-title">${esc(cur?.label || '技术笔记')}</h1>`;
+  }
+  return `<nav class="blog-sections" aria-label="博客栏目">
+${activeSections.map((s) => current === s.path
+    ? `<h1><a href="${ctx.href(s.path)}" aria-current="page">${esc(s.label)}</a></h1>`
+    : `<a href="${ctx.href(s.path)}">${esc(s.label)}</a>`).join('')}
+</nav>`;
+}
+
+export function blogHeader(ctx, current, lead, count, posts, activeSections = null) {
   const searchData = typeof posts === 'string'
     ? `data-search-url="${esc(ctx.asset(posts))}"`
     : `data-search-entries="${esc(JSON.stringify(posts.map(p => [p.slug, p.title, ymd(p.date), p.tags || [], p.description, ctx.preview ? ctx.href(BLOG + p.slug + '/') : null])))}"`;
-  const sections = [[BLOG, '技术笔记'], [WEEKLY, 'AI 周报']];
-  const title = count ? `<nav class="blog-sections" aria-label="博客栏目">
-${sections.map(([path, label]) => current === path
-    ? `<h1><a href="${ctx.href(path)}" aria-current="page">${label}</a></h1>`
-    : `<a href="${ctx.href(path)}">${label}</a>`).join('')}
-</nav>` : '<h1 class="bh-title">技术笔记</h1>';
+  const navList = activeSections || (count ? [{ path: BLOG, label: '技术笔记' }, { path: WEEKLY, label: 'AI 周报' }] : [{ path: BLOG, label: '技术笔记' }]);
+  const title = sectionNav(ctx, current, navList);
   return `<header class="bh-head">
 ${title}
 ${lead ? `<p class="bh-lead">${esc(lead)}</p>` : ''}
@@ -172,27 +239,96 @@ ${number > 1 ? link(number - 1, '上一页') : '<span></span>'}
 ${number < total ? link(number + 1, '下一页') : '<span></span>'}</nav>`;
 }
 
-export function weeklyPage(cfg, ctx, issues, weeks = groupWeeks(issues), number = 1, total = 1, allPosts = issues) {
-  const description = '每周整理 AI 领域的新工具、研究与实践。';
+export function weeklyPage(cfg, ctx, issues, weeks = groupWeeks(issues), number = 1, total = 1, allPosts = issues, activeSections = null) {
+  const sec = getSections(cfg).find((s) => s.path === WEEKLY) || { label: 'AI 周报', path: WEEKLY, description: '每周整理 AI 领域的新工具、研究与实践。' };
+  const description = sec.description || '每周整理 AI 领域的新工具、研究与实践。';
   return {
-    path: pageUrl(WEEKLY, number), title: number === 1 ? 'AI 周报' : 'AI 周报 · 第 ' + number + ' 页', description, bodyClass: 'blog blog-home',
+    path: pageUrl(sec.path, number), title: number === 1 ? sec.label : `${sec.label} · 第 ${number} 页`, description, bodyClass: 'blog blog-home',
     body: `${pageTop(cfg, ctx, 'blog')}
 <main id="main" class="page-main"><div class="container">
-${blogHeader(ctx, WEEKLY, `共 ${issues.length} 期 · ${description}`, issues.length, allPosts)}
+${blogHeader(ctx, sec.path, `共 ${issues.length} 期 · ${description}`, issues.length, allPosts, activeSections)}
 ${weeks.map(([range, entries]) => `<section class="weekly-past"><h2>${range}</h2>
 <ol>${entries.map(p => `<li><a href="${ctx.href(`${BLOG}${p.slug}/`)}">
 <time class="num" datetime="${ymd(p.date)}">${ymd(p.date)}</time><h3>${issueName(p)}</h3>${icon.arrow}</a></li>`).join('')}</ol></section>`).join('')}
-${pager(ctx, WEEKLY, number, total)}
+${pager(ctx, sec.path, number, total)}
 <div class="archive-foot">${footer(cfg, ctx)}</div>
 </div></main>`,
     scripts: ['site-core.js', 'site-blog-search.js'],
   };
 }
 
-export function blogHomePage(cfg, ctx, posts, tags, issues = [], allPosts = posts) {
+/* Short-form full-content stream (e.g. 随手发 / 想法): posts expand inline in reverse chronological order */
+export function streamPage(cfg, ctx, section, items, pageItems = items, number = 1, total = 1, allPosts = items, activeSections = null) {
+  const description = section.description || `${cfg.name} 的${section.label}`;
+  const hasMath = pageItems.some((p) => p.math);
+  const cards = pageItems.map((p) => {
+    const tags = (p.tags || []).map((t) => `<a class="moment-tag" href="${tagHref(ctx, t)}">#${esc(t)}</a>`).join('');
+    const showTitle = p.title && !/^随手记\s*[·・]/.test(p.title);
+    return `<li class="moment-item"><article class="moment-card">
+<header class="moment-head">
+<time class="moment-date num" datetime="${ymd(p.date)}">${longDate(p.date)}</time>
+${p.draft ? '<span class="row-draft">草稿</span>' : ''}
+${tags ? `<span class="moment-tags">${tags}</span>` : ''}
+<a class="moment-open" href="${ctx.href(`${BLOG}${p.slug}/`)}">详情${icon.arrow}</a>
+</header>
+${showTitle ? `<h2 class="moment-title"><a href="${ctx.href(`${BLOG}${p.slug}/`)}">${esc(p.title)}</a></h2>` : ''}
+<div class="prose moment-prose">
+${p.html}
+</div>
+</article></li>`;
+  }).join('\n');
+  return {
+    path: pageUrl(section.path, number),
+    title: number === 1 ? section.label : `${section.label} · 第 ${number} 页`,
+    description,
+    bodyClass: 'blog blog-home',
+    styles: hasMath ? ['katex.css'] : [],
+    body: `${pageTop(cfg, ctx, 'blog')}
+<main id="main" class="page-main"><div class="container">
+${blogHeader(ctx, section.path, `共 ${items.length} 条 · ${description}`, items.length, allPosts, activeSections)}
+${pageItems.length ? `<ol class="moment-stream">${cards}</ol>` : `<p class="empty">还没有发布${esc(section.label)}。</p>`}
+${pager(ctx, section.path, number, total)}
+<div class="archive-foot">${footer(cfg, ctx)}</div>
+</div></main>`,
+    scripts: ['site-core.js', 'site-blog-search.js'],
+  };
+}
+
+/* Additional long-form feed section (for custom future feed sections beyond /blog/) */
+export function sectionFeedPage(cfg, ctx, section, items, pageItems = items, number = 1, total = 1, allPosts = items, activeSections = null) {
+  const description = section.description || `${cfg.name} 的${section.label}`;
+  const year = new Date().getFullYear();
+  const rows = pageItems.map((p) => {
+    const date = p.date.getFullYear() === year ? md(p.date) : ymd(p.date);
+    const primaryTags = (p.tags || []).slice(0, 3);
+    return `<li><a class="feed-row" href="${ctx.href(`${BLOG}${p.slug}/`)}">
+<h3 class="feed-title">${p.draft ? '<span class="row-draft">草稿</span>' : ''}${esc(p.title)}</h3>
+${p.description ? `<p class="feed-desc">${esc(p.description)}</p>` : ''}
+<div class="feed-meta"><time class="num" datetime="${ymd(p.date)}">${date}</time>${primaryTags.length ? `<span class="feed-tags">${primaryTags.map((t) => `<span class="feed-tag">${esc(t)}</span>`).join('')}</span>` : ''}<span class="feed-right"><span class="num">${p.minutes} 分钟</span>${icon.arrow}</span></div>
+</a></li>`;
+  }).join('\n');
+  return {
+    path: pageUrl(section.path, number),
+    title: number === 1 ? section.label : `${section.label} · 第 ${number} 页`,
+    description,
+    bodyClass: 'blog blog-home',
+    body: `${pageTop(cfg, ctx, 'blog')}
+<main id="main" class="page-main"><div class="container">
+${blogHeader(ctx, section.path, `共 ${items.length} 篇 · ${description}`, items.length, allPosts, activeSections)}
+${pageItems.length ? `<ol class="post-list bh-feed">${rows}</ol>` : `<p class="empty">还没有发布${esc(section.label)}。</p>`}
+${pager(ctx, section.path, number, total)}
+<div class="archive-foot">${footer(cfg, ctx)}</div>
+</div></main>`,
+    scripts: ['site-core.js', 'site-blog-search.js'],
+  };
+}
+
+export function blogHomePage(cfg, ctx, posts, tags, issues = [], allPosts = posts, activeSections = null) {
   const lead = cfg.blog?.lead || '';
   const first = posts.find((p) => p.pinned) || posts[0];
   const archiveHref = ctx.href(ARCHIVE);
+  const navList = activeSections || (issues.length ? [{ path: BLOG, label: '技术笔记' }, { path: WEEKLY, label: 'AI 周报' }] : [{ path: BLOG, label: '技术笔记' }]);
+  const heading = sectionNav(ctx, BLOG, navList);
   return {
     path: BLOG,
     title: '博客',
@@ -208,15 +344,23 @@ export function blogHomePage(cfg, ctx, posts, tags, issues = [], allPosts = post
       author: { '@type': 'Person', name: cfg.name, url: `${cfg.url}/` },
     },
     body: `${pageTop(cfg, ctx, 'blog')}
-<main id="main" class="page-main" data-blog-home data-archive-href="${esc(archiveHref)}">
+<main id="main" class="page-main" data-blog-home data-archive-href="${esc(archiveHref)}" data-total-posts="${posts.length}">
 <div class="container">
-${blogHeader(ctx, BLOG, lead, issues.length, allPosts)}
-<div class="bh-highlights">
+<header class="bh-head bh-head-compact">
+${heading}
+${lead ? `<p class="bh-lead">${esc(lead)}</p>` : ''}
+</header>
+<div class="bh-layout">
+<div class="bh-main">
 ${first ? feature(first, ctx) : '<p class="empty">还没有发布技术笔记。</p>'}
-${now(cfg, ctx)}
+${posts.length > 1 ? recentPosts(posts, first, ctx) : ''}
 </div>
-${posts.length > 1 ? recentPosts(posts, first, tags, ctx) : ''}
-
+<aside class="bh-side" aria-label="筛选与此刻">
+${sidebarTools(ctx, tags, posts.length, allPosts)}
+${now(cfg, ctx)}
+<button class="bh-backtop" type="button" data-backtop hidden>回到顶部 ↑</button>
+</aside>
+</div>
 <div class="archive-foot">${footer(cfg, ctx, '<a href="https://open-meteo.com/" target="_blank" rel="noopener">天气数据 Open-Meteo</a>')}</div>
 </div>
 </main>
@@ -327,6 +471,9 @@ export function orbitNav(items, minutes) {
 export function postPage(cfg, ctx, post, older, newer) {
   const canonical = `${cfg.url}/blog/${encodeURI(post.slug)}/`;
   const breadcrumb = canonical + '#breadcrumb';
+  const sec = sectionOf(post, cfg);
+  const backLabel = sec.default ? '博客' : sec.label;
+  const backPath = sec.path || BLOG;
   const toc = outline(post);
   const discussion = comments(cfg, ctx, post);
   const extras = { share: 'site-share.js' };
@@ -361,7 +508,7 @@ export function postPage(cfg, ctx, post, older, newer) {
         '@id': breadcrumb,
         itemListElement: [
           { '@type': 'ListItem', position: 1, name: '首页', item: cfg.url + '/' },
-          { '@type': 'ListItem', position: 2, name: isWeekly(post) ? 'AI 周报' : '博客', item: cfg.url + (isWeekly(post) ? WEEKLY : BLOG) },
+          { '@type': 'ListItem', position: 2, name: backLabel, item: cfg.url + backPath },
           { '@type': 'ListItem', position: 3, name: post.title, item: canonical },
         ],
       }],
@@ -372,7 +519,7 @@ export function postPage(cfg, ctx, post, older, newer) {
 <main id="main" class="page-main">
 <article class="article" ${resources} data-share-title="${esc(post.title)}" data-share-desc="${esc(post.description)}" data-share-date="${esc(longDate(post.date))}" data-share-site="${esc(`${cfg.brand || cfg.name} 的博客`)}">
 ${toc.length ? '<span class="orbit-tip" aria-hidden="true">右侧轻点目录 · 上下滑动换章</span>' : ''}
-<a class="back" href="${ctx.href(isWeekly(post) ? WEEKLY : BLOG)}">${icon.back} ${isWeekly(post) ? 'AI 周报' : '博客'}</a>
+<a class="back" href="${ctx.href(backPath)}">${icon.back} ${esc(backLabel)}</a>
 <div class="article-bar"><p class="article-meta"><time datetime="${ymd(post.date)}">${longDate(post.date)}</time>${post.updated ? `<span>更新于 <time datetime="${ymd(post.updated)}">${longDate(post.updated)}</time></span>` : ''}<span>约 ${wan(post.words || 0)}</span><span>阅读约 ${post.minutes} 分钟</span></p>${shareButton()}</div>
 <h1 class="article-title" id="article-title">${esc(post.title)}</h1>
 ${post.description ? `<p class="article-lead">${esc(post.description)}</p>` : ''}
@@ -510,6 +657,8 @@ export function adminPage(cfg, ctx) {
   const ico = (d) => `<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="${d}" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
   const tool = (cmd, label, svg, key) => `<button type="button" class="ed-tool" data-cmd="${cmd}" title="${label}${key ? `（${key}）` : ''}" aria-label="${label}">${svg}</button>`;
   const field = (name, label, attrs = '') => `<label class="cm-field"><input name="${name}" placeholder=" " autocomplete="off" ${attrs}><span class="cm-label">${label}</span></label>`;
+  const sections = getSections(cfg);
+  const extraSections = sections.filter((s) => !s.default);
   return {
     path: '/_admin/',
     title: '后台',
@@ -520,7 +669,7 @@ export function adminPage(cfg, ctx) {
     connect: 'http://127.0.0.1:6806 http://localhost:6806',
     styles: ['admin.css'],
     body: `${pageTop(cfg, ctx, '')}
-<main id="main" class="page-main admin" data-admin data-live-src="${ctx.asset(ctx.files['admin-live.js'])}" data-css="${ctx.asset(ctx.files['site.css'])}" data-katex-src="${ctx.asset(ctx.files['admin-katex.js'])}" data-hl-src="${ctx.asset(ctx.files['admin-highlight.js'])}">
+<main id="main" class="page-main admin" data-admin data-sections="${esc(JSON.stringify(sections))}" data-live-src="${ctx.asset(ctx.files['admin-live.js'])}" data-css="${ctx.asset(ctx.files['site.css'])}" data-katex-src="${ctx.asset(ctx.files['admin-katex.js'])}" data-hl-src="${ctx.asset(ctx.files['admin-highlight.js'])}">
 
 <section class="admin-login" data-view="login" hidden>
 <p class="eyebrow">Admin</p>
@@ -573,7 +722,7 @@ export function adminPage(cfg, ctx) {
 <button type="button" data-filter="all" aria-pressed="true">全部</button>
 <button type="button" data-filter="draft" aria-pressed="false">草稿</button>
 <button type="button" data-filter="published" aria-pressed="false">已发布</button>
-<button type="button" data-filter="weekly" aria-pressed="false">AI 周报</button>
+${extraSections.map((s) => `<button type="button" data-filter="${esc(s.id)}" aria-pressed="false">${esc(s.label)}</button>`).join('\n')}
 <button type="button" data-filter="trash" aria-pressed="false">回收站</button>
 </div>
 <label class="search admin-search">${icon.search}<span class="sr-only">搜索文章</span><input type="search" placeholder="搜索标题、标签或网址" data-post-search autocomplete="off"></label>
@@ -587,21 +736,23 @@ export function adminPage(cfg, ctx) {
 <div class="ed-top">
 <a class="back" href="#/posts">${icon.back} 全部文章</a>
 <span class="cm-badge" data-ed-state></span>
+<a class="ed-live-link" data-ed-live-link target="_blank" rel="noopener" hidden>查看 ↗</a>
 <span class="ed-saved" data-ed-saved role="status" aria-live="polite"></span>
 <div class="ed-actions">
+<button class="btn btn-ghost ed-btn" type="button" data-ed-save>保存</button>
+<button class="btn btn-primary ed-btn" type="button" data-ed-publish>发布</button>
 <details class="ed-more" data-ed-more>
-<summary class="btn btn-ghost ed-btn" aria-label="更多操作">更多</summary>
+<summary class="btn btn-ghost ed-btn" title="更多操作" aria-label="更多操作"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><circle cx="5" cy="12" r="1.6" fill="currentColor"/><circle cx="12" cy="12" r="1.6" fill="currentColor"/><circle cx="19" cy="12" r="1.6" fill="currentColor"/></svg></summary>
 <div class="ed-menu" role="menu">
 <button type="button" role="menuitem" data-sy-open>从思源读取…</button>
 <button type="button" role="menuitem" data-ed-schedule>定时发布…</button>
 <button type="button" role="menuitem" data-ed-history>历史版本</button>
 <button type="button" role="menuitem" data-ed-export>导出这篇（Markdown）</button>
+<hr class="ed-menu-sep" data-ed-menu-sep>
 <button type="button" role="menuitem" data-ed-unpublish>从网站撤下（变回草稿）</button>
 <button type="button" role="menuitem" class="is-danger" data-ed-trash>删除（移到回收站）</button>
 </div>
 </details>
-<button class="btn btn-ghost ed-btn" type="button" data-ed-save>保存</button>
-<button class="btn btn-primary ed-btn" type="button" data-ed-publish>发布</button>
 </div>
 </div>
 <div class="ed-schedule" data-ed-schedule-box hidden>
@@ -611,22 +762,32 @@ export function adminPage(cfg, ctx) {
 <button class="cm-link" type="button" data-sched-close>收起</button>
 <p class="ed-sched-note" data-sched-note></p>
 </div>
-<input class="ed-title" name="title" placeholder="标题" maxlength="120" autocomplete="off">
+<textarea class="ed-title" name="title" rows="1" placeholder="标题" maxlength="120" autocomplete="off"></textarea>
+<details class="ed-props" data-ed-props>
+<summary class="ed-props-sum"><span class="ed-props-info" data-ed-props-summary></span><span class="ed-props-btn">文章属性</span></summary>
 <div class="ed-meta">
+<label class="cm-field is-select ed-section"><select name="section">${sections.map((s) => `<option value="${esc(s.id)}">${esc(s.label)}</option>`).join('')}</select><span class="cm-label">栏目</span></label>
 <label class="cm-field ed-slug"><input name="slug" maxlength="120" placeholder=" " autocapitalize="off" spellcheck="false"><span class="cm-label">网址：/blog/<b data-slug-preview>…</b>/</span></label>
 <label class="cm-field ed-date"><input name="date" type="date" placeholder=" "><span class="cm-label">日期</span></label>
 ${field('tags', '标签（用逗号隔开）').replace('cm-field', 'cm-field ed-tags')}
-${field('description', '摘要（不写就用正文第一段）', 'maxlength="300"').replace('cm-field', 'cm-field ed-desc')}
+<label class="cm-field is-area ed-desc"><textarea name="description" rows="1" maxlength="300" placeholder=" "></textarea><span class="cm-label">摘要（不写就用正文第一段）</span></label>
 <details class="ed-extra" data-ed-extra>
 <summary class="ed-extra-sum"><span class="ed-extra-name">更多设置</span><span class="ed-extra-hint" data-ed-extra-hint></span></summary>
 <div class="ed-extra-grid">
-${field('cover', '分享图（不写就用文章第一张图）', 'spellcheck="false"').replace('cm-field', 'cm-field ed-cover')}
+<div class="cm-field ed-cover ed-cover-field">
+<label class="ed-cover-input"><input name="cover" placeholder=" " autocomplete="off" spellcheck="false"><span class="cm-label">分享图（不写就用文章第一张图）</span></label>
+<div class="ed-cover-acts">
+<button type="button" class="cm-link" data-cover-pick>图库</button>
+<button type="button" class="cm-link" data-cover-upload>上传</button>
+</div>
+</div>
 ${field('series', '系列（同名的文章连成一组，可不写）', 'maxlength="60"').replace('cm-field', 'cm-field ed-series')}
 <label class="cm-field ed-date ed-updated"><input name="updated" type="date" placeholder=" "><span class="cm-label">更新日期（大改过再填）</span></label>
 <div class="ed-checks"><label class="ed-check"><input type="checkbox" name="comments"> 允许评论</label><label class="ed-check" title="放在博客首页最上面的大卡片里"><input type="checkbox" name="pinned"> 置顶</label></div>
 </div>
 </details>
 </div>
+</details>
 <p class="ed-note" data-ed-slug-note hidden></p>
 <p class="sy-help is-error" data-ed-references hidden></p>
 <div class="ed-missing" data-ed-missing hidden>
@@ -644,14 +805,18 @@ ${tool('h3', '三级标题', ico('M5 6v12M13 6v12M5 12h8M17 10.5a2 2 0 1 1 2 2.5
 ${tool('bold', '加粗', ico('M7 5h6a3.5 3.5 0 0 1 0 7H7zM7 12h7a3.5 3.5 0 0 1 0 7H7z'), 'Ctrl+B')}
 ${tool('italic', '斜体', ico('M14 5h-4M14 19h-4M14 5l-4 14'), 'Ctrl+I')}
 ${tool('mark', '高亮', ico('M5 19h14M8 15l7.5-7.5a2.1 2.1 0 0 0-3-3L5 12l-1 4z'))}
+${tool('inline-code', '行内代码', ico('M9 8l-4 4 4 4M15 8l4 4-4 4'), 'Ctrl+E')}
 ${tool('link', '链接', ico('M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1'), 'Ctrl+K')}
+<span class="ed-sep" aria-hidden="true"></span>
 ${tool('quote', '引用', ico('M6 7v10M10 9h8M10 13h8M10 17h5'))}
 ${tool('list', '列表', ico('M9 7h11M9 12h11M9 17h11M4.5 7h.01M4.5 12h.01M4.5 17h.01'))}
 ${tool('olist', '编号列表', ico('M10 7h10M10 12h10M10 17h10M4 6h1.5v4M4 10h3M4 14.5a1.5 1.5 0 1 1 2.6 1L4 18h3'))}
 ${tool('task', '待办清单', ico('M4 5h5v5H4zM5.5 7.5l1 1 2-2M12 7.5h8M4 14h5v5H4zM12 16.5h8'))}
+<span class="ed-sep" aria-hidden="true"></span>
 ${tool('code', '代码块', ico('M8 8l-4 4 4 4M16 8l4 4-4 4M13.5 6l-3 12'))}
 ${tool('table', '表格', ico('M4 5h16v14H4zM4 10h16M4 15h16M10 5v14'))}
 ${tool('callout', '提示框', ico('M12 3a6 6 0 0 0-3.6 10.8c.6.5 1 1.2 1 2V16h5.2v-.2c0-.8.4-1.5 1-2A6 6 0 0 0 12 3zM9.5 19h5M10.5 21.5h3'))}
+<span class="ed-sep" aria-hidden="true"></span>
 ${tool('library', '从图片库选', ico('M3 7.5A2.5 2.5 0 0 1 5.5 5H8l1.5-2h5L16 5h2.5A2.5 2.5 0 0 1 21 7.5v9a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 16.5zM12 9.5a3 3 0 1 1 0 6 3 3 0 0 1 0-6z'))}
 ${tool('image', '插入图片', ico('M4 6.5A2.5 2.5 0 0 1 6.5 4h11A2.5 2.5 0 0 1 20 6.5v11a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 17.5zM4 16l4.5-4.5a2 2 0 0 1 2.8 0L17 17M14 14l1.5-1.5a2 2 0 0 1 2.8 0L20 14.3M15.5 8.5h.01'))}
 </div>
