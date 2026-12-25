@@ -299,6 +299,11 @@
      ticks need new horizontal coordinates when the window moves. */
   function center(index) { return 8 + (index < 1 ? index / 2 : index - .5) * step; }
   function xAt(y) { return 16 + bulge * Math.pow(2 * y / height - 1, 2); }
+  function setPos(x, y, total) {
+    if (x != null) track.style.setProperty('--pos-x', x);
+    track.style.setProperty('--pos-y', y + 'px');
+    track.style.setProperty('--pos-pct', (total > 0 ? Math.max(0, Math.min(100, y / total * 100)) : 0) + '%');
+  }
   function drawArc(index, focus) {
     position = Math.max(0, Math.min(N - 1, index));
     var offset = Math.max(0, Math.min(maxShift, center(focus || position) - height / 2));
@@ -314,8 +319,7 @@
       view.classList.toggle('has-after', shift < maxShift - 1);
     }
     var y = center(position) - shift;
-    track.style.setProperty('--pos-x', xAt(y) + 'px');
-    track.style.setProperty('--pos-y', y + 'px');
+    setPos(xAt(y) + 'px', y, height);
   }
   function follow(active) {
     cancelAnimationFrame(slide);
@@ -361,8 +365,7 @@
       measureList();
     }
     var y = positions[active];
-    track.style.setProperty('--pos-x', '16px');
-    track.style.setProperty('--pos-y', y + 'px');
+    setPos('16px', y, track.offsetHeight);
     var rect = view.getBoundingClientRect();
     var marker = track.getBoundingClientRect().top + y;
     if (oldY != null || marker < rect.top + 32 || marker > rect.bottom - 32) {
@@ -440,7 +443,7 @@
     new ResizeObserver(function () {
       if (!isList() || !track.offsetHeight || last < 0) return;
       measureList();
-      track.style.setProperty('--pos-y', positions[last] + 'px');
+      setPos(null, positions[last], track.offsetHeight);
       fades();
     }).observe(track);
   }

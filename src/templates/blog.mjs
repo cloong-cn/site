@@ -79,9 +79,8 @@ ${p.description ? `<p class="feed-desc">${esc(p.description)}</p>` : ''}
 </section>`;
 }
 
-/* Slim sidebar "Now" card: note, compact city/clock, and clickable weather strip for 7-day forecast. */
+/* Slim sidebar "Now" card: compact city/clock, sun arc, and clickable weather strip for 7-day forecast. */
 function now(cfg, ctx) {
-  const note = cfg.hero?.now?.trim();
   const zone = cfg.here?.timeZone;
 
   return `<section class="bh-now" id="now" aria-labelledby="bh-now">
@@ -97,7 +96,7 @@ ${zone ? `<span class="now-mini-clock" hidden><span data-mini-city></span> <b cl
 </div>
 ${zone ? `<div class="w-time" data-w-time data-tz-src="${ctx.asset(ctx.files['tz.json'])}" hidden>
 <div class="now-time-row">
-<span class="now-location"><span></span><span data-w-diff></span></span>
+<span class="now-location"><span></span></span>
 <span class="now-clock num" data-w-clock></span>
 </div>
 <span class="now-date num" data-w-date hidden></span>
@@ -106,7 +105,6 @@ ${zone ? `<div class="w-time" data-w-time data-tz-src="${ctx.asset(ctx.files['tz
 <p class="now-light num"><span data-w-rise></span><span data-w-set></span></p>
 </div>
 </div>` : ''}
-${note ? `<p class="now-note">${esc(note)}</p>` : ''}
 <div class="now-weather w-weather" data-w-weather data-tz-src="${ctx.asset(ctx.files['tz.json'])}" data-sky="none">
 <div class="w-sky" aria-hidden="true"><canvas class="w-sky-fx"></canvas></div>
 <div class="now-forecast" hidden>

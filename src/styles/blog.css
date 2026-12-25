@@ -474,7 +474,7 @@ html:has(.orbit-panel[open]) { overflow: hidden; }
 .orbit-echo { opacity: .18; stroke-width: .7; }
 .orbit-ahead { stroke-dasharray: 1 3; }
 .orbit-line .orbit-done {
-  stroke: var(--rail-ink); clip-path: inset(0 0 calc(100% - var(--pos-y, 0px)) 0);
+  stroke: var(--rail-ink); clip-path: inset(0 0 calc(100% - var(--pos-pct, var(--pos-y, 0%))) 0);
   transition: clip-path .22s var(--ease-out);
 }
 .orbit-dot {

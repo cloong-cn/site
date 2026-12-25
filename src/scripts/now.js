@@ -73,7 +73,8 @@
     mine = where.city ? where : null;
     card.dataset.tz = zone;
     card.querySelector('.now-location span').textContent = where.city || '本地时间';
-    card.querySelector('[data-w-diff]').textContent = where.ip ? 'IP 估算' : '设备时区';
+    var diffEl = card.querySelector('[data-w-diff]');
+    if (diffEl) diffEl.textContent = '';
     document.querySelector('[data-mini-city]').textContent = where.city || '本地';
     tick();
     schedule();

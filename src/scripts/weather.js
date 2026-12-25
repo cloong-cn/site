@@ -61,7 +61,7 @@
       }
       fill('[data-w-city]', place.city);
       fill('[data-w-source]', place.ip ? '按 IP 估算城市' : '按你浏览器的时区推断城市');
-      if (card) fill('[data-w-label]', place.city + (place.ip ? '天气' : ' · 时区参考'));
+      if (card) fill('[data-w-label]', place.city);
       weather();
     });
   }
