@@ -249,7 +249,9 @@
     var b = loginForm.querySelector('[type="submit"]');
     b.disabled = true;
     say($('[data-login-status]'), '正在登录…');
-    call('login', { password: pw.value, code: code.value.replace(/\s/g, '') }).then(function () {
+    var remember = loginForm.elements.namedItem('remember');
+    call('login', { password: pw.value, code: code.value.replace(/\s/g, ''), remember: remember.checked }).then(function () {
+      remember.checked = false;
       pw.value = '';
       code.value = '';
       say($('[data-login-status]'), '');
@@ -262,7 +264,9 @@
   });
   $('[data-logout]').addEventListener('click', function () {
     flushSave();
-    call('logout', {}).catch(function () {}).then(function () { showLogin('已退出'); });
+    call('logout', {}).then(function () { showLogin('已退出'); }, function (err) {
+      if (err.status !== 401) note('退出失败，请重试。' + err.message, 'error');
+    });
   });
 
   var me = {};

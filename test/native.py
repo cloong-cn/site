@@ -59,6 +59,8 @@ def call(path, data=None, status=200, bearer=None, raw=False, expected_origin=or
     with response as res:
         body = res.read()
         assert res.code == status, (path, status, res.code, body[:300])
+        if path == "login" and status == 200:
+            assert "Max-Age=2592000" in res.headers["Set-Cookie"]
         if res.headers.get("Set-Cookie"):
             cookie = res.headers["Set-Cookie"].split(";")[0]
         return body if raw else json.loads(body)
@@ -184,6 +186,7 @@ native.assets={front}
     mac = hmac.digest(secret, int(time.time() // 30).to_bytes(8, "big"), "sha1")
     i = mac[-1] & 15
     login = dict(password=password, code="%06d" % ((int.from_bytes(mac[i:i+4], "big") & 0x7fffffff) % 1000000))
+    login["remember"] = True
     call("login", login)
     call("login", login, 401)
     assert call("me")["ready"]

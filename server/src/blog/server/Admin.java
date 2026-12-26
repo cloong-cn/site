@@ -24,7 +24,7 @@ import java.util.Map;
  * backups. The optional draft endpoints each have a separate bearer token.
  *
  * <pre>
- * POST login {password, code}   POST logout   GET me
+ * POST login {password, code, remember?}   POST logout   GET me
  * GET  posts[?trash=1]          GET posts/get?id=           POST posts/save      (the working copy, at once)
  * POST posts/publish            POST posts/unpublish        POST posts/trash     POST posts/restore   POST posts/purge
  * POST posts/schedule {id, at}  (定时发布; at 0 clears it)
@@ -55,7 +55,7 @@ final class Admin implements HttpHandler {
   private final Site site;
   private final Jobs jobs;
   private final Guard.Limiter limiter = new Guard.Limiter();
-  private final Guard.Sessions sessions = new Guard.Sessions(12 * 60 * MINUTE);
+  private final Guard.Sessions sessions = new Guard.Sessions();
   private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).build();
   private volatile long lastTotpStep = -1;
   private final String salt = Guard.randomToken(16); /* for the in-memory failure counters only */
@@ -232,8 +232,9 @@ final class Admin implements HttpHandler {
       sleep(400);
       throw new Http.Fail(401, "login", "密码或验证码不对");
     }
-    String token = sessions.create();
-    x.getResponseHeaders().add("Set-Cookie", cookie(token, 43200));
+    int seconds = Boolean.TRUE.equals(in.get("remember")) ? 30 * 86400 : 12 * 3600;
+    String token = sessions.create(seconds * 1000L);
+    x.getResponseHeaders().add("Set-Cookie", cookie(token, seconds));
     Log.info("admin signed in");
     ok(x, Map.of("ok", true, "name", cfg.ownerName));
   }

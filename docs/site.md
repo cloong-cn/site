@@ -29,13 +29,15 @@
 
 ## 天气和时区
 
-主页和博客「此刻」共用访客位置，显示当地时钟、日出日落和天气。默认从浏览器读取时区并查本地坐标表。一个时区可能横跨数百个城市，例如北京和深圳都可能得到上海参考天气。没有对应城市时保留时钟，天气显示不可用，不再换成站主城市。
+主页和博客「此刻」共用访客位置，显示当地时钟、日出日落和天气。优先查询 `here.locationUrl` 配置的地址，默认使用同域的 `/visitor-location.json`。未配置、超时或数据无效时，访客浏览器直接请求 [ipwho.is](https://ipwho.is/?fields=success,city,latitude,longitude,timezone.id)，按出口 IP 获取城市和时区，坐标只保留一位小数。不要让博客服务器代发这个请求，否则可能定位到服务器。两者都失败时才从浏览器读取时区并查本地坐标表。一个时区可能横跨数百个城市，例如北京和深圳都可能得到上海参考天气。没有对应城市时保留时钟，天气显示不可用，不再换成站主城市。
 
-### 可选的 IP 城市估算
+### 可选的 Cloudflare 优先定位
 
 1. 如果网站域名已通过 Cloudflare 代理，把 [visitor-location.mjs](../deploy/visitor-location.mjs) 作为模块 Worker 部署。仅使用 R2 存储备份不具备这个能力。
 2. 给每个实际使用的域名绑定精确路由，例如 `blog.example.com/visitor-location.json`，不要绑定全站。把这个路径排除在页面缓存规则之外。未绑定时，站点同名静态文件只返回 `{}`。
-3. 用不同网络打开该地址，核对城市、时区、保留一位小数的坐标及 `Cache-Control: private, no-store`。Worker 只使用当前请求的 Cloudflare 地理信息，不返回 IP。VPN、移动网络和代理可能定位到出口城市。接口失败、超时或数据不合法时，页面按设备时区估算。
+3. 用不同网络打开该地址，核对城市、时区、保留一位小数的坐标及 `Cache-Control: private, no-store`。Worker 只使用当前请求的 Cloudflare 地理信息，不返回 IP。VPN、移动网络和代理可能定位到出口城市。
+
+没有 Cloudflare 也能使用浏览器直查。若反向代理额外设置了 CSP，请在 connect-src 中允许 https://ipwho.is 和 https://api.open-meteo.com。打开浏览器开发者工具的网络面板，检查 ipwho.is/?fields=success,city,latitude,longitude,timezone.id 的 city、timezone 和预报请求的经纬度。ipwho.is 会看到访客公网 IP，请在隐私说明中披露并确认服务配额和使用条款。遇到限流、网络拦截或跨域限制时会回退到时区参考。
 
 浏览器会把估算坐标和时区发给 [Open-Meteo](https://open-meteo.com/) 获取七天预报，天气服务也会看到请求 IP。请在隐私说明中告知访客。无需 GPS 授权。天气缓存按坐标和时区区分，最长 20 分钟。修改前端后要重新发布静态页面。
 

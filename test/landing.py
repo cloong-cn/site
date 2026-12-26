@@ -18,6 +18,7 @@ def weather(route):
 def exercise(page, base):
     errors = []
     page.on('pageerror', lambda error: errors.append(str(error)))
+    page.route('https://ipwho.is/**', lambda route: route.abort())
     page.route('https://api.open-meteo.com/**', weather)
     page.set_default_timeout(6000)
     page.goto(base + '/blog/')
@@ -80,6 +81,7 @@ if __name__ == '__main__':
         base = (sys.argv[1] if len(sys.argv) > 1 else 'http://127.0.0.1:4321').rstrip('/')
         for location, zone, label in [
             ({}, 'Asia/Shanghai', 'Shanghai'),
+            ({}, 'Asia/Tokyo', 'Tokyo'),
             (dict(city='Osaka', lat=34.7, lon=135.5, zone='Asia/Tokyo'), 'Asia/Tokyo', 'Osaka'),
             (dict(city='Bad', lat=200, lon=0, zone='Invalid'), 'Asia/Shanghai', 'Shanghai'),
         ]:
@@ -90,6 +92,12 @@ if __name__ == '__main__':
                 window.fetch = (url, options) => url === '/visitor-location.json'
                     ? Promise.resolve(Response.json(%s)) : fetchResource(url, options);
             """ % json.dumps(location))
+            if label == 'Tokyo':
+                tab.route('https://ipwho.is/**', lambda route: route.fulfill(
+                    headers={'Access-Control-Allow-Origin': '*'},
+                    json=dict(success=True, city='Tokyo', latitude=35.68, longitude=139.76, timezone={'id': 'Asia/Tokyo'})))
+            else:
+                tab.route('https://ipwho.is/**', lambda route: route.abort())
             tab.route('https://api.open-meteo.com/**', weather)
             tab.goto(base + '/blog/')
             expect(tab.locator('[data-w-time]')).to_have_attribute('data-tz', zone)

@@ -12,25 +12,35 @@
     } catch (e) { return null; }
   }
 
+  function city(v) {
+    if (!v || typeof v.city !== 'string' || !v.city.trim() || v.city.length > 80 ||
+        !Number.isFinite(v.lat) || Math.abs(v.lat) > 90 || !Number.isFinite(v.lon) || Math.abs(v.lon) > 180 ||
+        typeof v.zone !== 'string' || !v.zone || offsetIn(v.zone, Date.now()) == null) return null;
+    return { city: v.city.trim(), zone: v.zone, lat: Math.round(v.lat * 10) / 10, lon: Math.round(v.lon * 10) / 10, ip: true };
+  }
+  function lookup(url, ms) {
+    var ctrl = window.AbortController ? new AbortController() : null;
+    var timeout;
+    var remote = fetch(url, { cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer', signal: ctrl && ctrl.signal })
+      .then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; });
+    var limit = new Promise(function (done) {
+      timeout = setTimeout(function () { if (ctrl) ctrl.abort(); done(null); }, ms);
+    });
+    return Promise.race([remote, limit]).finally(function () { clearTimeout(timeout); });
+  }
   var pending;
   function visitor(src) {
     if (pending) return pending;
-    // The static file is empty. An optional Worker (same-origin or configured via data-loc-src) supplies city-level IP data.
     var locUrl = document.documentElement.dataset.locSrc || '/visitor-location.json';
-    var ctrl = window.AbortController ? new AbortController() : null;
-    var timeout;
-    var remote = fetch(locUrl, { cache: 'no-store', credentials: 'omit', signal: ctrl && ctrl.signal })
-      .then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; });
-    var limit = new Promise(function (done) {
-      timeout = setTimeout(function () { if (ctrl) ctrl.abort(); done(null); }, 1500);
-    });
-    pending = Promise.race([remote, limit]).then(function (v) {
-      clearTimeout(timeout);
-      if (v && typeof v.city === 'string' && v.city.trim() && v.city.length <= 80 &&
-          Number.isFinite(v.lat) && Math.abs(v.lat) <= 90 && Number.isFinite(v.lon) && Math.abs(v.lon) <= 180 &&
-          typeof v.zone === 'string' && v.zone && offsetIn(v.zone, Date.now()) != null) {
-        return { city: v.city, zone: v.zone, lat: v.lat, lon: v.lon, ip: true };
-      }
+    pending = lookup(locUrl, 1500).then(function (data) {
+      var edge = city(data);
+      if (edge) return edge;
+      // This request must originate in the visitor's browser, never a server-side proxy.
+      return lookup('https://ipwho.is/?fields=success,city,latitude,longitude,timezone.id', 2500).then(function (v) {
+        return v && v.success && v.timezone && city({ city: v.city, zone: v.timezone.id, lat: v.latitude, lon: v.longitude });
+      });
+    }).then(function (result) {
+      if (result) return result;
       var zone = '';
       try { zone = Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch (e) {}
       return locate(src, zone).then(function (where) {

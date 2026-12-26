@@ -676,6 +676,7 @@ export function adminPage(cfg, ctx) {
 <form class="login-form" data-login novalidate>
 <label class="cm-field"><input type="password" name="password" autocomplete="current-password" placeholder=" " required><span class="cm-label">管理密码</span></label>
 <label class="cm-field"><input name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="7" pattern="[0-9 ]*" placeholder=" " required><span class="cm-label">验证码（手机验证器上的 6 位数）</span></label>
+<label class="login-remember"><input type="checkbox" name="remember" autocomplete="off">在此浏览器保持登录 30 天（仅限私人设备）</label>
 <button class="btn btn-primary" type="submit">登录</button>
 <p class="cm-status" data-login-status role="status" aria-live="polite"></p>
 </form>

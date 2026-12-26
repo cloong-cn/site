@@ -166,12 +166,17 @@ fn login(a: &App, s: &State, r: &mut Request) -> Result<Reply> {
     let tok = token();
     let mut sessions = s.sessions.checked_lock()?;
     sessions.retain(|_, end| *end > now());
-    sessions.insert(hash(tok.as_bytes()), now() + 43200000);
+    let seconds = if v.get("remember").and_then(|x| x.as_bool()) == Some(true) {
+        30 * 86400
+    } else {
+        12 * 3600
+    };
+    sessions.insert(hash(tok.as_bytes()), now() + i64::from(seconds) * 1000);
     Ok(reply(
         200,
         json!({"ok":true,"name":a.cfg.get("owner.name","作者")}),
     )
-    .with_header(cookie(&a.cfg, &tok, 43200)))
+    .with_header(cookie(&a.cfg, &tok, seconds)))
 }
 pub fn handle(a: &App, s: &State, r: &mut Request, path: &str, q: &Map) -> Result<Reply> {
     let cfg = &a.cfg;

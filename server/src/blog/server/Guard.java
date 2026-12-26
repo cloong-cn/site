@@ -150,11 +150,8 @@ final class Guard {
   /** Random session tokens kept in memory (a restart signs the admin out). Only a digest of each token is kept. */
   static final class Sessions {
     private final Map<String, Long> live = new ConcurrentHashMap<>();
-    private final long ttlMs;
 
-    Sessions(long ttlMs) { this.ttlMs = ttlMs; }
-
-    String create() {
+    String create(long ttlMs) {
       String token = randomToken(32);
       long now = System.currentTimeMillis();
       live.entrySet().removeIf(e -> e.getValue() < now);

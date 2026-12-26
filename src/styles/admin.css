@@ -17,6 +17,7 @@ body.is-editing .topbar { display: none; }
 .admin-title { margin-top: 12px; font: 600 clamp(36px, 5vw, 52px)/1.1 var(--font-display); letter-spacing: -.02em; }
 .admin-sub { margin-top: 12px; font-size: 16px; color: var(--text-2); }
 .login-form { display: grid; gap: 12px; margin-top: 32px; }
+.login-remember { display: flex; align-items: center; gap: 8px; font-size: 14px; cursor: pointer; }
 .login-form .btn { height: 52px; margin-top: 4px; }
 .login-form .btn[disabled] { opacity: .5; }
 .login-form .cm-status { margin-top: 0; }

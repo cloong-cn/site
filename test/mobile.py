@@ -9,6 +9,7 @@ def exercise(page, base):
     errors = []
     page.on('pageerror', lambda error: errors.append(str(error)))
     page.set_default_timeout(5000)
+    page.route('https://ipwho.is/**', lambda route: route.abort())
     page.route('https://api.open-meteo.com/**', lambda route: route.abort())
     for path in ('/', '/blog/', '/blog/archive/', '/work/', '/about/', '/404.html',
                  '/blog/how-this-blog-works/', '/blog/markdown-guide/'):
